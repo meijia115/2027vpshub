@@ -23,7 +23,7 @@ from scripts.collect_upstream import (  # noqa: E402
     FatalFetchError,
     collect_release_assets,
 )
-from scripts.combine_plans import combine_plans  # noqa: E402
+from scripts.combine_plans import combine_plans, main as combine_main  # noqa: E402
 from m4_fixtures import (  # noqa: E402
     CADDY_TAG,
     XRAY_TAG,
@@ -450,6 +450,38 @@ class CombinePlansTests(unittest.TestCase):
                 combine_plans([base, bad])
         with self.assertRaises(ValueError):
             combine_plans([])
+
+    def test_combine_cli_writes_plan_atomically(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="vpshub-combine-cli-") as name:
+            base = Path(name)
+            base_plan = base / "base.json"
+            upstream_plan = base / "upstream.json"
+            output = base / "combined.json"
+            base_plan.write_text(
+                json.dumps({"snapshot_tag": "registry-v1", "packages": [{"slug": "vpshub"}]}) + "\n",
+                encoding="utf-8",
+            )
+            upstream_plan.write_text(
+                json.dumps(
+                    {
+                        "snapshot_tag": "registry-v1",
+                        "packages": [{"slug": "xray"}, {"slug": "caddy"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            status = combine_main(
+                ["--base", str(base_plan), "--extra", str(upstream_plan), "--out", str(output)]
+            )
+            self.assertEqual(status, 0)
+            combined = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [package["slug"] for package in combined["packages"]],
+                ["vpshub", "xray", "caddy"],
+            )
+            self.assertTrue(output.read_bytes().endswith(b"\n"))
+            self.assertEqual(list(base.glob("*.tmp-*")), [])
 
 
 if __name__ == "__main__":
