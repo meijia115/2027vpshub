@@ -2,11 +2,11 @@
 
 VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控制面板。项目按 `vps_hub_v2.md`（v2.0，2026-12-17）分阶段交付，代码采用 [MIT 许可证](LICENSE)。
 
-> **当前状态：M2（面板安全基座与管理员登录）已在审查分支 `m2-auth-foundation` 完成实现和本地验收，等待项目负责人评审；尚未合并到 `main`，未发布 M2 版本，也没有替换 Alwaysdata 或 GitHub 上的 M1 线上产物。**
+> **当前状态：M2（面板安全基座与管理员登录）已通过项目负责人评审，于 2026-12-17 合并到 `main` 并完成线上发布。最新线上版本 `0.2.0-m2.3`，Alwaysdata 主源与 GitHub Release 兜底均已发布；独立从主源实际下载的清单、签名、校验和与双架构二进制全部通过验签、SHA-256 和大小核对，等待项目负责人最终上线验收。M3 尚未开始。**
 >
-> `main` 仍是通过独立上线验收的 M1 线，最新线上版本 `0.1.0-m1.2`（Linux amd64 空载 RSS 7.64 MiB）。M2 的测试、资源与安全说明见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 和 [ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)。只读 CI 运行 [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 全部步骤成功，Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁；竞态测试通过。
+> M2 发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`（保留审查历史的非快进合并提交），发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073) 的六个作业全部 success：preflight、verify（含 race）、amd64/arm64 两个静态二进制、签名与 GitHub 兜底、Alwaysdata 强制上传回读，以及独立 `verify-primary`。独立下载验收见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 第 8 节。
 >
-> 审查分支：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。只读 CI 工作流 `m2-checks.yml` 只在审查分支/PR 上跑测试与 Linux RSS 门禁，不含发布步骤、不读取任何发布密钥。
+> M2 设计与资源证据：[ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)；只读评审 CI [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 的 Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁，竞态测试通过。历史审查分支仍保留：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。
 
 ## M2 交付了什么
 
@@ -78,7 +78,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 ```
 
-本机 Windows 验证环境没有 C 编译器，`-race` 由 Linux CI（`m2-checks.yml`）运行并把结果写入 [M2 验证报告](docs/M2_TEST_REPORT.md)；在结果出来前不能把未运行的检查写成通过。测试只用临时数据目录、临时密码/测试密钥与本机回环服务，不读取任何真实签名私钥、FTP 账密或生产数据。
+本机 Windows 验证环境没有 C 编译器，`-race` 由 Linux CI（`m2-checks.yml`、`registry.yml` 的 verify 作业）运行并通过，结果记录在 [M2 验证报告](docs/M2_TEST_REPORT.md)。测试只用临时数据目录、临时密码/测试密钥与本机回环服务，不读取任何真实签名私钥、FTP 账密或生产数据。
 
 ## 目录说明
 
@@ -91,15 +91,15 @@ node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 | `internal/app/` | HTTP 路由、同源/CSRF 中间件、Cookie、静态资源、安全响应头、脱敏日志 |
 | `internal/registry/`、`keys/` | M1 签名公钥内嵌与验签原语（未改） |
 | `web/` | Vue 3 + TypeScript 严格模式 + Vite + Element Plus 源码与 `embed` 入口 |
-| `docs/adr/0001…0002`、`docs/M1_TEST_REPORT.md` | M1 发布底座/骨架/线上验收历史记录（保持原样） |
+| `docs/adr/0001…0002`、`docs/M1_TEST_REPORT.md` | M1 发布底座/骨架/线上验收历史记录（M1 报告的当时证据不变，顶部仅加 M2 后续状态注记） |
 | `docs/adr/0003-m2-auth-security-foundation.md`、`docs/M2_TEST_REPORT.md` | M2 设计决定、依赖与资源/测试/验收报告 |
-| `.github/workflows/registry.yml` | 唯一发布工作流：只更新 M2 版本前缀与冒烟初始化步骤，验签/Alwaysdata 强制逻辑未变；在 `main` 上触发，审查分支推送不会运行它 |
+| `.github/workflows/registry.yml` | 唯一发布工作流：只更新 M2 版本前缀与冒烟初始化步骤，验签/Alwaysdata 强制逻辑/RSS 门禁未变；在 `main` 的发布路径变化时触发，审查分支与纯文档推送不会运行它 |
 | `.github/workflows/m2-checks.yml` | 只读审查 CI：前端类型检查/构建、gofmt/vet/测试/race、M1 离线回归、Linux 静态二进制与 80 MiB RSS 门禁；无发布步骤/无 Secrets |
 | `scripts/` | M1 签名、清单、校验和、发布与独立验签脚本，及只读 CI 辅助诊断；运行时面板完全不依赖它们 |
 
 ## 发布契约（M1，保持有效）
 
-`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M2 没有改这条链的验签、哈希、强制上传或回读逻辑，也没有运行/触发它。
+`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M2 保留这条链的验签、哈希、强制上传与回读逻辑，并在 2026-12-17 获批合并后由 `registry.yml` 实际完成 M2 线上发布。
 
 ### 清单与签名
 
@@ -107,7 +107,7 @@ node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 - `deps-manifest.sig` 是 64 字节 Ed25519 签名值的标准 Base64 单行 + LF，签名对象是清单**原始字节**。签名前确认私钥与仓库公钥为同一对；签名后先用仓库公钥验签，再生成 `SHA256SUMS`。
 - `SHA256SUMS` 只覆盖清单实际声明的资产、`deps-manifest.json`、`deps-manifest.sig`，按文件名排序；上传器再次核对清单/签名/校验和/资产并拒绝多余或缺失文件。
 - **Alwaysdata 上传顺序**：全部资产 → `deps-manifest.sig` → `deps-manifest.json` → `SHA256SUMS`；每个文件先写隐藏临时名再改名，先 FTPS 回读、全部结束后再公开 HTTPS 回读。缺 `ALWAYSDATA_FTP_USER`/`ALWAYSDATA_FTP_PASSWORD`、上传/改名/回读失败、公开 HTTPS 内容不一致都会使工作流失败；没有跳过开关。最后独立 `verify-primary` 作业重新从 Alwaysdata 下载、验签并核对每个资产 SHA-256 与大小。
-- 版本/标签：M2 代码合并后若评审通过并发布，发布工作流版本将为 `0.2.0-m2.<run_number>`；滚动 Release 标签仍 `registry-v1`。**当前线上仍是 M1 的 `0.1.0-m1.2`，本次没有发布新版本。**
+- 版本/标签：M2 已发布版本为 `0.2.0-m2.3`（发布时 `GITHUB_RUN_NUMBER=3`）；滚动 Release 标签仍 `registry-v1`。M1 的 `0.1.0-m1.2` 记录保留在 [M1 报告](docs/M1_TEST_REPORT.md)。
 - 切源红线：运行时/安装器默认只访问 Alwaysdata 主源；主源失败时必须用中文说明原因并取得用户明确同意后才可访问 GitHub 兜底，脚本禁止静默切源。M2 没有实现运行时下载器，这条规则未被违反。
 
 ### 当前内置公钥
@@ -128,17 +128,15 @@ node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 | Variable | `ALWAYSDATA_REMOTE_DIR` | 默认 `www`，对应网站根目录；不得含 `..` 或绝对路径 |
 | Variable | `PUBLIC_BASE_URL` | 默认 `https://guitu.alwaysdata.net`；独立回读/验签基地址，生产必须 HTTPS |
 
-M2 没有新增或读取任何 Secrets。`m2-checks.yml` 明确只有 `contents: read`，不引用 `secrets.*`，无法发布。
+M2 没有新增 Secrets，也没有向代码、日志、测试、文档或对话输出任何 Secret 值；发布时仅由既有 GitHub Actions 运行器按原工作流读取已配置的 Secrets。只读 `m2-checks.yml` 明确只有 `contents: read`，不引用 `secrets.*`，无法发布。
 
 ## 发布记录与后续步骤
 
-M1 最新成功线上版本为 `0.1.0-m1.2`，两次真实发布/独立验签记录在 [M1 报告](docs/M1_TEST_REPORT.md)。其后 `main` 没有新的发布提交。
-
-M2 评审与后续合并流程：
-
-1. 在审查分支 `m2-auth-foundation` 评审代码、ADR、M2 报告和只读 CI 结果；发现的问题在本分支修复，不直接推送发布路径到 `main`。
-2. 评审通过前，不合并、不手动派发发布工作流、不替换 Alwaysdata 主源或 GitHub Release 产物。
-3. 项目负责人验收后如需合并到 `main`，合并提交会按现有规则触发 `registry.yml` 发布 `0.2.0-m2.<run_number>`；签名与 Alwaysdata 上传/回读/独立验签必须全部成功，才算 M2 线上验收完成。此步骤由验收决定，本轮未执行。
+- M1 历史线上版本为 `0.1.0-m1.2`，两次真实发布/独立验签记录在 [M1 报告](docs/M1_TEST_REPORT.md)。
+- **M2 发布（2026-12-17）**：负责人评审通过审查分支 `m2-auth-foundation @ 116a776` 后，用非快进合并提交 `7a718138ea56366f0c9afff8d655537a1a02140c` 合并到 `main` 并推送。该次 push 触发唯一一次发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073)，六个作业全部 success；工作流发布 `vpshub 0.2.0-m2.3`，Alwaysdata 强制上传/回读与 `verify-primary` 成功，GitHub Release 兜底步骤成功。
+- **独立主源验收**：从 `https://guitu.alwaysdata.net/` 实际下载 `deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`vpshub-0.2.0-m2.3-linux-amd64`、`vpshub-0.2.0-m2.3-linux-arm64`；用仓库公钥独立验签通过，两个资产 SHA-256 与大小均与清单一致，GNU `sha256sum --strict -c SHA256SUMS` 四条全部 `OK`，`SHA256SUMS` 条目集合精确无多余。详细哈希/大小见 [M2 报告第 8 节](docs/M2_TEST_REPORT.md)。
+- 发布后只更新 `README.md` 与 `docs/` 证据，不修改 `registry.yml` 的触发路径（不匹配 `registry.yml` 的 `paths`），因此不会触发无意义的再次发版；本次发布没有改签名密钥、强制 Alwaysdata 步骤或 80 MiB RSS 门禁。
+- 当前等待项目负责人最终上线验收；M3 及之后模块尚未开始，不提前推进。
 
 ## 工程决定与延伸阅读
 

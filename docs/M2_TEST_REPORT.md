@@ -2,11 +2,12 @@
 
 - 日期：2026-12-17（Asia/Shanghai）
 - 范围：仅 M2「面板安全基座与管理员登录」；不含安装脚本、systemd 实际部署、证书、80/443/8443 监听、Xray/Caddy、网站/代理/网盘/保活/备份/在线升级、SMTP、Captcha、完整 `vps_openip`/`vps_reset` CLI。
-- 结论：**M2 范围内的实现、中文界面、本地自动化测试、真实无头浏览器验收、Linux 竞态测试和 Linux 空载 RSS 门禁均已通过；代码在审查分支 `m2-auth-foundation`，等待项目负责人评审。** 尚未合并到 `main`，没有发布 M2 版本，也没有替换 Alwaysdata 或 GitHub 上已验收的 M1 线上产物。
+- 结论：**M2 已通过项目负责人评审，合并到 `main` 并完成线上发布；最新线上版本 `0.2.0-m2.3`。** 实现、中文界面、本地自动化测试、真实无头浏览器验收、Linux 竞态测试和 Linux 空载 RSS 门禁均通过；获批合并触发的发布工作流六个作业全部 success（签名、GitHub 兜底、Alwaysdata 强制上传回读、独立 `verify-primary` 全部通过）；发布后从 Alwaysdata 主源独立下载五个文件复验，Ed25519 验签、SHA-256、大小全部一致。**技术验收完成，等待项目负责人最终上线验收；M3 尚未开始。**
 - 审查分支：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>
-- 主要代码提交：`35026c1dc684970900e510d7ae11e78eeb044770`（实现提交 `625f95f` 之后的 Linux 测试目录修正）。最终文档/CI 说明提交见分支 HEAD。
+- 评审通过的代码提交：审查分支 `116a7761f3fd8409fa52864a9aaaafc2be171d3a`（实现自 `625f95f`，经 Linux 测试目录修正 `35026c1` 与文档/CI 提交到 `116a776`）。
+- 合并发布提交：`7a718138ea56366f0c9afff8d655537a1a02140c`（`--no-ff`，保留分支全部历史）；其后仅追加文档更新，不触发发布。
 - 设计依据：[ADR-0003](adr/0003-m2-auth-security-foundation.md)、[ADR-0001](adr/0001-m1-signed-release-foundation.md)、[ADR-0002](adr/0002-m1-panel-skeleton.md)
-- 线上基线：`main` = `58aefc56a2a52228070fb4bd9e03b9ff6e56b4ab`；M1 最新线上版本 `0.1.0-m1.2`，Linux amd64 空载 `VmRSS = 7824 KiB（7.64 MiB）`。本轮没有执行任何发布、上传或签名生产操作，没有读取任何既有私钥、FTP 账密或 GitHub Secrets。
+- 线上状态：发布前 `main` 基线 `58aefc56a2a52228070fb4bd9e03b9ff6e56b4ab`（M1 `0.1.0-m1.2`，Linux amd64 空载 `VmRSS = 7824 KiB / 7.64 MiB`）；发布后最新线上版本 **`0.2.0-m2.3`**，发布提交 `7a718138ea56366f0c9afff8d655537a1a02140c`。整个 M2 过程没有改签名私钥、没有读取/输出任何 FTP 账密或 Secrets 值、没有降低 80 MiB RSS 门禁；生产发布只由获批合并触发的既有 `registry.yml` 在 GitHub Actions 中完成。
 
 ## 1. 交付内容
 
@@ -190,11 +191,78 @@ M2 本地 Linux 二进制在 `CGO_ENABLED=0` 下交叉编译；Linux CI 的构�
 6. **主密钥运维**：`master.key` 与 `panel.db` 必须成对备份并保护备份包；丢失主密钥会使 TOTP 密文/恢复码失效，需未来 `vps_reset` 接入 `EmergencyResetTOTP`。M2 没有完成备份/恢复模块。
 7. **Windows ACL**：Windows 只做功能/构建/浏览器验收，文件权限策略在 Linux 上强制；没有把 Windows 作为生产部署目标验收。
 
-## 7. 建议的评审顺序
+## 7. 评审结果与后续步骤
 
-1. 先读 [ADR-0003](adr/0003-m2-auth-security-foundation.md) 第 2–5 节，确认存储/秘密/入口/匿名端点和 2FA 边界符合 v2.0。
-2. 审阅 `internal/auth/`、`internal/app/` 与 `internal/store/` 的关键事务/中间件，再看中文界面源码与测试。
-3. 检查只读 CI 运行 [49997006062](https://github.com/meijia115/2027vpshub/actions/runs/49997006062) 与后续报告提交的只读 CI 记录；不要把 `registry.yml` 的 M2 版本前缀视为已发布。
-4. 评审通过后再决定合并与线上发布；合并前不要向 `main` 推送会触发发布的变化，也不要替换 Alwaysdata 主源或 GitHub Release 产物。
+1. 项目负责人已评审审查分支 `m2-auth-foundation @ 116a776` 与只读 CI [49998381613](https://github.com/meijia115/2027vpshub/actions/runs/49998381613)（success，Linux 空载 RSS 31.41 MiB 在门禁内），确认未发现阻断问题并批准合并与发布。
+2. 2026-12-17 用 `--no-ff` 合并到 `main`（合并提交 `7a718138ea56366f0c9afff8d655537a1a02140c`）并推送；该 push 唯一一次触发 `Build signed registry snapshot`，发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073) **success**。证据见第 8 节。
+3. 发布后只更新 `README.md` 与本 `docs/` 内报告，不修改 `registry.yml` 的触发路径（发布路径不含 `docs/`、`README.md`），因此不会再次触发发布，避免无意义连续发版。
+4. **当前等待项目负责人最终上线验收；M3 及后续任务尚未开始，等负责人验收后另行给出任务书。** 本报告不声称 M2 之外功能已完成。
 
-**结论：M2 交付范围内无待修复的已知失败项；剩余风险/未验证项已逐条列明。线上部署、合并和发布等待项目负责人验收决定。**
+## 8. 线上发布与独立验收证据（2026-12-17 发布后补充）
+
+### 8.1 合并与发布工作流
+
+- **批准依据**：项目负责人评审消息确认分支 `m2-auth-foundation @ 116a776`、只读 CI `49998381613 success`、代码审阅无阻断问题、Linux 空载 RSS 31.41 MiB 在 80 MiB 门禁内，批准合并并发布。
+- **合并提交**：`7a718138ea56366f0c9afff8d655537a1a02140c`，`--no-ff` 合并，保留 `625f95f`、`5c3791e`、`35026c1`、`d4584d6`、`116a776` 与父提交 `58aefc5` 的完整历史。
+- **唯一发布运行**：[Build signed registry snapshot #49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073)，提交 `7a71813`，**completed / success**。六个作业逐个核对如下（均为 `completed successfully`）：
+
+| 作业 | 结果 | 核验要点 |
+| --- | --- | --- |
+| `preflight` | **success** | 三个既有发布 Secrets 存在、签名密钥格式匹配固定公钥、Alwaysdata 配置有效；未输出秘密 |
+| `verify` | **success** | 前端类型检查/构建、Go 格式、`go vet`、Go 单元/集成测试、**Go race 测试**、Python/Node 离线回归、构建后的前端制品上传全部成功 |
+| `binaries / Static Linux binary (amd64)` | **success** | 静态构建、amd64 冒烟及 **80 MiB 空载 RSS 门禁**、上传二进制全部成功 |
+| `binaries / Static Linux binary (arm64)` | **success** | 静态构建、上传 arm64 二进制成功；冒烟步骤因矩阵只针对 amd64 而按配置跳过，作业整体成功 |
+| `publish` | **success** | 生成 vpshub 计划/最终清单、Ed25519 签名并验签、`SHA256SUMS` 生成与全包验证、**GitHub Release 兜底镜像发布**、**Alwaysdata 主源强制 FTPS 上传与回读**全部成功 |
+| `verify-primary` | **success** | 独立从 Alwaysdata HTTPS 主源重新下载，先验签再核对每个资产的大小与 SHA-256，成功 |
+
+发布版本由 `GITHUB_RUN_NUMBER=3` 生成：**`0.2.0-m2.3`**，符合 `0.2.0-m2.<run_number>` 预期。`registry.yml` 的验签、哈希、Alwaysdata 必成条件、公共回读和独立主源复核步骤没有改动；本次仍在 `verify` 中实际运行了 race 与 80 MiB 门禁。GitHub 侧的 `publish` 步骤 `Publish GitHub Release fallback mirror` 成功，Alwaysdata 主源与 GitHub 兜底均已更新；M1 线上版本 `0.1.0-m1.2` 成为历史记录。
+
+### 8.2 Alwaysdata 主源独立下载与验签
+
+操作时间：2026-12-17（Asia/Shanghai）发布完成后；下载来源：`https://guitu.alwaysdata.net/`（真实公网 HTTPS，Alwaysdata 主源）。独立下载到本地忽略目录 `.work/m2/primary-verify-m2/` 后执行：
+
+```text
+$ node scripts/verify_manifest.mjs deps-manifest.json deps-manifest.sig
+[verify] Ed25519 signature OK
+
+$ node scripts/verify_release.mjs --dir .work/m2/primary-verify-m2
+[verify-release] Ed25519 signature OK (...)
+[verify-release] vpshub 0.2.0-m2.3: 1 package(s), 2 asset(s) match SHA-256 and size
+
+$ node scripts/verify_release.mjs --base-url https://guitu.alwaysdata.net
+[verify-release] Ed25519 signature OK (https://guitu.alwaysdata.net)
+[verify-release] vpshub 0.2.0-m2.3: 1 package(s), 2 asset(s) match SHA-256 and size
+
+$ sha256sum --strict -c SHA256SUMS
+deps-manifest.json: OK
+deps-manifest.sig: OK
+vpshub-0.2.0-m2.3-linux-amd64: OK
+vpshub-0.2.0-m2.3-linux-arm64: OK
+```
+
+以上验签使用仓库内固定公钥 `keys/registry_ed25519_public.pem`（指纹 `c0f641fea4698e12`）；没有改公钥、没有用私钥做任何操作。`verify_manifest.mjs` 对清单**原始字节**验签；`verify_release.mjs` 先验签再解析，按清单核对两个资产 SHA-256 与字节大小；`sha256sum --strict -c` 独立核对校验和文件四项。下载后的 `file` 检查显示 amd64 为 x86-64 静态链接 stripped ELF、arm64 为 ARM aarch64 静态链接 stripped ELF。
+
+### 8.3 最新清单与五个文件校验结果
+
+主源最新 `deps-manifest.json`（839 B）内容摘要：
+
+- `schema_version = 1`、`snapshot_tag = registry-v1`
+- `sequence = 1797492036`、`issued_at = synced_at = 2026-12-17T07:20:36Z`
+- 包 `slug = vpshub`，`version = 0.2.0-m2.3`，`policy = semver`，`upgrade = true`
+- 资产键 `amd64`、`arm64`，文件名/大小/哈希见下表
+
+| 文件（均从主源实际下载） | 字节大小 | 实测 SHA-256 | 核对结果 |
+| --- | ---: | --- | --- |
+| `deps-manifest.json` | 839 | `d161322fefbab03b1eda3240bc95e140dd47b377ff288840b7de502aa769e1d8` | 与 `SHA256SUMS` 一致 |
+| `deps-manifest.sig` | 89 | `2171d4b2b98c1d93f67638b41fd261e260f9941b20ae7acb963dc4e6f9e8788f` | 与 `SHA256SUMS` 一致；Ed25519 对原始清单验签通过 |
+| `SHA256SUMS` | 361 | `0a169ff9bbe0f27c402f651e4bfd5e80bddf10cbb2e58501fef4de70f9e9c680` | 校验和文件自身不在其内容中，单独计算并报告；其条目集合精确为清单声明的两个资产 + 清单 + 签名，4 条无缺失无多余 |
+| `vpshub-0.2.0-m2.3-linux-amd64` | 12,648,608 | `da20f0a541ad449034342a0620aa3a37f02a89c018fe5c658c2e9fdc26bc15a2` | 与 `SHA256SUMS` 一致；与清单 `size`/`sha256` 一致；静态 x86-64 ELF |
+| `vpshub-0.2.0-m2.3-linux-arm64` | 11,862,176 | `a8de384ed83fa2f35ad62f0437acd539a4b13e32d4f50d35b76a1da3d323259b` | 与 `SHA256SUMS` 一致；与清单 `size`/`sha256` 一致；静态 aarch64 ELF |
+
+下载的 amd64/arm64 字节大小与本地同源码、同构建选项产出的 12,648,608 B / 11,862,176 B 完全一致。发布工作流自身的 amd64 冒烟与 80 MiB RSS 门禁步骤成功；评审只读 CI 公开测得的 31.41 MiB 仍是本轮最新可公开复核的具体 Linux 空载数值（发布作业日志受 GitHub 登录限制，未用任何凭据绕过）。
+
+### 8.4 最终结论与仍留到后续的事项
+
+**M2 上线验收技术结论：通过。** M2 获批合并触发唯一一次发布，六个作业全部 success；实际从 Alwaysdata 主源下载的最新版本为 `0.2.0-m2.3`，五个文件的验签、哈希、大小和版本均符合签名信任链与清单。发布后没有改任何代码、密钥、Alwaysdata 强制步骤或 RSS 门禁；仅更新文档，不触发再次发布。最终 `main` 与 `origin/main` 一致性、最新提交与文档提交后无新运行的状态在交付消息中给出。
+
+仍留到后续：项目负责人最终上线验收与 M3 任务书；M3 及后续的安装脚本/systemd/证书/网站/代理/网盘/备份/商城/SMTP/Captcha/完整 `vps_reset`/`vps_openip` 等都没有在 M2 提前实现。真实 1C1G VPS 压测、ARM 原生运行与真实公网 HTTPS 反代部署仍按报告第 6 节留待后续环境验证。**在负责人给出验收意见和 M3 任务书之前，不推进 M3。**
