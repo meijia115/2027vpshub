@@ -58,7 +58,7 @@
 - 运行 [49997006062](https://github.com/meijia115/2027vpshub/actions/runs/49997006062)（提交 `35026c1dc684970900e510d7ae11e78eeb044770`，工作流 `M2 review checks (read-only)`）：**completed / success**；全部 17 个实际步骤成功（另含运行器收尾步骤），包括前端构建、Go 格式、vet、非 race 测试、**race 测试**、M1 Python/Node 离线回归、Linux amd64 静态二进制构建与 fresh-state 冒烟，以及 80 MiB RSS 门禁。该工作流只有 `contents: read`，没有发布步骤、没有引用发布 Secrets，也没有触发 `registry.yml`。
 - 之前两次同一只读工作流的失败仅用于定位 Linux 测试夹具差异：M1 测试辅助代码把可被组/其他用户访问的临时目录直接传给要求私有目录的 `Open`。实现本身正确的私有目录拒绝在 Linux 首次暴露；已把测试夹具改为显式创建 0700 叶子目录后通过。没有放宽生产权限检查。
 - 工作流上的唯一额外提示是 GitHub 对旧一代 Node 20 Actions 运行时的弃用警告（现有 action 版本被运行器强制用 Node 24），不是测试失败。
-- @@CI_RSS_NOTE@@
+- 加入 RSS 公共 check annotation 后，最终文档/CI 提交 `d4584d625af2591a32e8fa08cf54744ec2f6b57f` 的只读运行 [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 同样 **completed / success**（17 个实际步骤全成功）。该次运行的真实 RSS 数值以公共 check annotation `M2 Linux idle RSS` 给出，见第 4.2 节；读取该数值不需要访问日志或任何凭据。
 
 ### 2.2 覆盖的主要风险（自动化）
 
@@ -146,12 +146,12 @@ M2 本地 Linux 二进制在 `CGO_ENABLED=0` 下交叉编译；Linux CI 的构�
 | 指标 | M1 基线 | M2 实测 |
 | --- | ---: | ---: |
 | 测量环境 | GitHub Actions Ubuntu 24.04，真实启动 Linux amd64 静态二进制，访问健康/首页后静置 2 秒读 `/proc/<pid>/status` | 同一 Ubuntu 24.04 CI；先 `init` 全新私有 SQLite 状态，再启动服务、访问健康、入口首页、前端 JS、`auth/context`、确认匿名 `/api/session` 401，然后静置 2 秒读 `/proc/<pid>/status` |
-| `VmRSS` | 7,824 KiB = **7.64 MiB** | @@CI_RSS@@ |
-| `VmHWM`（峰值） | 7,824 KiB | @@CI_HWM@@ |
+| `VmRSS` | 7,824 KiB = **7.64 MiB** | **32,160 KiB = 31.41 MiB** |
+| `VmHWM`（峰值） | 7,824 KiB | **32,160 KiB** |
 | 上限 | 81,920 KiB = 80 MiB | **81,920 KiB = 80 MiB（没有放宽）** |
 | 结论 | 通过 | **通过**；超出 81,920 KiB 会使 CI 构建失败 |
 
-@@CI_RSS_DETAIL@@
+数值来源：运行 [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 的公共 check annotation `M2 Linux idle RSS`，原文为 `M2_REVIEW_IDLE_RSS_KIB=32160; M2_REVIEW_IDLE_RSS_MIB=31.41; M2_REVIEW_VMHWM_KIB=32160; M2_LIMIT_KIB=81920`；对应步骤 “Initialize fresh M2 state, smoke-test HTTP, and enforce 80 MiB RSS gate” 成功。M2 相对 M1 的 7.64 MiB 增加约 23.77 MiB（约 4.1 倍），主要来自纯 Go SQLite 引擎与页缓存；距 80 MiB 上限仍有约 48.59 MiB 余量，门禁仍为 81,920 KiB，没有放宽。
 
 这是 GitHub 托管 Ubuntu 运行器上的空闲基线，不等同于 1C1G 真实 VPS 上承载完整业务后的长期内存/压测；ARM（Linux arm64）本轮只在本地交叉编译并核对字节级构建，GitHub 托管 arm64 runner 不原生执行 ARM 指令，ARM 运行验收待真实 ARM 目标机或后续 ARM 环境。
 

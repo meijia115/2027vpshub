@@ -4,7 +4,7 @@ VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控�
 
 > **当前状态：M2（面板安全基座与管理员登录）已在审查分支 `m2-auth-foundation` 完成实现和本地验收，等待项目负责人评审；尚未合并到 `main`，未发布 M2 版本，也没有替换 Alwaysdata 或 GitHub 上的 M1 线上产物。**
 >
-> `main` 仍是通过独立上线验收的 M1 线，最新线上版本 `0.1.0-m1.2`（Linux amd64 空载 RSS 7.64 MiB）。M2 的测试、资源与安全说明见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 和 [ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)。
+> `main` 仍是通过独立上线验收的 M1 线，最新线上版本 `0.1.0-m1.2`（Linux amd64 空载 RSS 7.64 MiB）。M2 的测试、资源与安全说明见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 和 [ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)。只读 CI 运行 [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 全部步骤成功，Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁；竞态测试通过。
 >
 > 审查分支：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。只读 CI 工作流 `m2-checks.yml` 只在审查分支/PR 上跑测试与 Linux RSS 门禁，不含发布步骤、不读取任何发布密钥。
 
