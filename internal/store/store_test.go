@@ -25,9 +25,20 @@ func migrationsFrom(t *testing.T, files map[string]string) []Migration {
 	return migrations
 }
 
+// privateTestDir mirrors production initialization: the state directory itself
+// is created with 0700, independent of the possibly looser test parent.
+func privateTestDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatalf("Mkdir private test dir: %v", err)
+	}
+	return dir
+}
+
 func TestOpenFreshDatabaseAppliesVersionedSchemaAndReopens(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := privateTestDir(t)
 	db, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("Open fresh: %v", err)
@@ -73,7 +84,7 @@ func TestOpenFreshDatabaseAppliesVersionedSchemaAndReopens(t *testing.T) {
 
 func TestFailedMigrationRollsBackAllPendingChangesAndKeepsBackup(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := privateTestDir(t)
 	firstSQL := `CREATE TABLE items(id INTEGER PRIMARY KEY, value TEXT NOT NULL);`
 	first := migrationsFrom(t, map[string]string{"migrations/0001_items.sql": firstSQL})
 	now := func() time.Time { return time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC) }
@@ -147,7 +158,7 @@ func TestFailedMigrationRollsBackAllPendingChangesAndKeepsBackup(t *testing.T) {
 
 func TestModifiedAppliedMigrationIsRejected(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := privateTestDir(t)
 	original := migrationsFrom(t, map[string]string{"migrations/0001_items.sql": `CREATE TABLE items(id INTEGER PRIMARY KEY);`})
 	db, err := openWithMigrations(ctx, dir, original, false, time.Now)
 	if err != nil {
@@ -162,7 +173,7 @@ func TestModifiedAppliedMigrationIsRejected(t *testing.T) {
 
 func TestNewerOrUnknownSchemaIsRejected(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := privateTestDir(t)
 	first := migrationsFrom(t, map[string]string{"migrations/0001_items.sql": `CREATE TABLE items(id INTEGER PRIMARY KEY);`})
 	db, err := openWithMigrations(ctx, dir, first, false, time.Now)
 	if err != nil {
