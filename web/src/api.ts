@@ -1,14 +1,29 @@
 import { zhCN as t } from './locales/zh-CN'
 import type {
+  AccountEntrySettings,
   AuthContext,
+  BBRStatus,
+  CreateFirewallRuleRequest,
+  DashboardOverview,
+  FirewallStatus,
   LoginResponse,
   OkResponse,
   RecoveryCodesResponse,
   ReloginResponse,
   SecondFactorResponse,
+  SecuritySettingsResponse,
+  ServiceLogsResponse,
+  ServiceStatus,
   SessionOverview,
   SessionPayload,
+  SmtpConfig,
+  SwapStatus,
   TOTPSetupResponse,
+  TestCaptchaRequest,
+  UpdateAccountEntryRequest,
+  UpdateAccountEntryResponse,
+  UpdateSecuritySettingsRequest,
+  UpdateSmtpRequest,
 } from './types'
 
 export class ApiError extends Error {
@@ -40,8 +55,10 @@ interface ErrorPayload {
   retry_after_seconds?: number
 }
 
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
 interface RequestOptions {
-  method?: 'GET' | 'POST'
+  method?: HttpMethod
   body?: unknown
   csrf?: string | null
 }
@@ -91,28 +108,28 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 }
 
-async function refreshPreauthToken(): Promise<string> {
+async function refreshPreauthContext(): Promise<AuthContext> {
   const context = await request<AuthContext>('auth/context')
   preauthToken = context.csrf_token
-  return preauthToken
+  return context
 }
 
 async function postPublic<T>(path: string, body: unknown): Promise<T> {
-  const token = preauthToken ?? (await refreshPreauthToken())
+  const token = preauthToken ?? (await refreshPreauthContext()).csrf_token
   try {
     return await request<T>(path, { method: 'POST', body, csrf: token })
   } catch (error) {
     if (error instanceof ApiError && error.code === 'csrf_invalid') {
-      const refreshed = await refreshPreauthToken()
-      return request<T>(path, { method: 'POST', body, csrf: refreshed })
+      const refreshed = await refreshPreauthContext()
+      return request<T>(path, { method: 'POST', body, csrf: refreshed.csrf_token })
     }
     throw error
   }
 }
 
-async function authenticatedRequest<T>(path: string, method: 'GET' | 'POST', body?: unknown): Promise<T> {
-  const result = await request<T>(path, { method, body, csrf: method === 'POST' ? sessionCsrf : null })
-  return result
+async function authenticatedRequest<T>(path: string, method: HttpMethod, body?: unknown): Promise<T> {
+  const needsCsrf = method !== 'GET'
+  return request<T>(path, { method, body, csrf: needsCsrf ? sessionCsrf : null })
 }
 
 export async function getSession(): Promise<SessionOverview | null> {
@@ -140,12 +157,16 @@ export async function getSession(): Promise<SessionOverview | null> {
   }
 }
 
-export async function ensureAuthContext(): Promise<void> {
-  await refreshPreauthToken()
+export async function ensureAuthContext(): Promise<AuthContext> {
+  return refreshPreauthContext()
 }
 
-export async function login(username: string, password: string): Promise<LoginResponse> {
-  return postPublic<LoginResponse>('auth/login', { username, password })
+export async function login(username: string, password: string, captchaToken?: string): Promise<LoginResponse> {
+  return postPublic<LoginResponse>('auth/login', {
+    username,
+    password,
+    captcha_token: captchaToken ?? '',
+  })
 }
 
 export async function verifySecondFactor(code: string): Promise<SecondFactorResponse> {
@@ -183,6 +204,99 @@ export async function disableTOTP(password: string, code: string): Promise<Relog
 
 export async function regenerateRecoveryCodes(password: string, code: string): Promise<RecoveryCodesResponse> {
   return authenticatedRequest<RecoveryCodesResponse>('security/recovery-codes/regenerate', 'POST', { password, code })
+}
+
+/* ---------------- Phase 1 Dashboard & System ---------------- */
+
+export async function getDashboardOverview(): Promise<DashboardOverview> {
+  return authenticatedRequest<DashboardOverview>('dashboard/overview', 'GET')
+}
+
+export async function setSystemBBR(enabled: boolean): Promise<BBRStatus> {
+  return authenticatedRequest<BBRStatus>('system/bbr', 'POST', { enabled })
+}
+
+export async function setSystemSwap(
+  preset: '1G' | '2G' | '4G' | 'off' | 'custom',
+  sizeMb?: number,
+): Promise<SwapStatus> {
+  return authenticatedRequest<SwapStatus>(
+    'system/swap',
+    'POST',
+    sizeMb !== undefined ? { preset, size_mb: sizeMb } : { preset },
+  )
+}
+
+export async function runServiceAction(
+  slug: string,
+  action: 'start' | 'stop' | 'restart',
+): Promise<ServiceStatus> {
+  return authenticatedRequest<ServiceStatus>(
+    `services/${encodeURIComponent(slug)}/${encodeURIComponent(action)}`,
+    'POST',
+    {},
+  )
+}
+
+export async function getServiceLogs(slug: string, lines = 200): Promise<ServiceLogsResponse> {
+  return authenticatedRequest<ServiceLogsResponse>(`services/${encodeURIComponent(slug)}/logs?lines=${lines}`, 'GET')
+}
+
+/* ---------------- Phase 1 System Settings ---------------- */
+
+export async function getAccountEntrySettings(): Promise<AccountEntrySettings> {
+  return authenticatedRequest<AccountEntrySettings>('settings/account-entry', 'GET')
+}
+
+export async function updateAccountEntrySettings(
+  payload: UpdateAccountEntryRequest,
+): Promise<UpdateAccountEntryResponse> {
+  const res = await authenticatedRequest<UpdateAccountEntryResponse>('settings/account-entry', 'PUT', payload)
+  if (res.relogin_required) {
+    sessionCsrf = null
+  }
+  return res
+}
+
+export async function getSecuritySettings(): Promise<SecuritySettingsResponse> {
+  return authenticatedRequest<SecuritySettingsResponse>('settings/security', 'GET')
+}
+
+export async function updateSecuritySettings(
+  payload: UpdateSecuritySettingsRequest,
+): Promise<SecuritySettingsResponse> {
+  return authenticatedRequest<SecuritySettingsResponse>('settings/security', 'PUT', payload)
+}
+
+export async function testCaptchaSettings(payload: Omit<TestCaptchaRequest, 'action'>): Promise<OkResponse> {
+  return authenticatedRequest<OkResponse>('settings/security', 'POST', {
+    action: 'test_captcha',
+    ...payload,
+  })
+}
+
+export async function getFirewallSettings(): Promise<FirewallStatus> {
+  return authenticatedRequest<FirewallStatus>('settings/firewall', 'GET')
+}
+
+export async function createFirewallRule(payload: CreateFirewallRuleRequest): Promise<FirewallStatus> {
+  return authenticatedRequest<FirewallStatus>('settings/firewall', 'POST', payload)
+}
+
+export async function deleteFirewallRule(id: number): Promise<FirewallStatus> {
+  return authenticatedRequest<FirewallStatus>(`settings/firewall?id=${encodeURIComponent(String(id))}`, 'DELETE')
+}
+
+export async function getSmtpSettings(): Promise<SmtpConfig> {
+  return authenticatedRequest<SmtpConfig>('settings/smtp', 'GET')
+}
+
+export async function updateSmtpSettings(payload: UpdateSmtpRequest): Promise<SmtpConfig> {
+  return authenticatedRequest<SmtpConfig>('settings/smtp', 'PUT', payload)
+}
+
+export async function sendTestSmtpEmail(payload: UpdateSmtpRequest): Promise<OkResponse> {
+  return authenticatedRequest<OkResponse>('settings/smtp', 'POST', payload)
 }
 
 export function isUnauthorized(error: unknown): boolean {

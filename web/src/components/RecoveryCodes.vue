@@ -1,8 +1,5 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElAlert, ElButton } from 'element-plus'
-import 'element-plus/es/components/alert/style/css'
-import 'element-plus/es/components/button/style/css'
 import { zhCN as t } from '../locales/zh-CN'
 
 const props = defineProps<{
@@ -34,23 +31,17 @@ async function copyAll(): Promise<void> {
 </script>
 
 <template>
-  <section class="recovery-panel" aria-labelledby="recovery-heading">
-    <div class="section-heading">
-      <p class="eyebrow">{{ t.totp.heading }}</p>
-      <h3 id="recovery-heading">{{ t.recovery.heading }}</h3>
+  <section class="form-stack" aria-labelledby="recovery-heading">
+    <div id="recovery-heading" class="settings-box-title">{{ t.recovery.heading }}</div>
+    <div class="alert-inline">
+      <span>{{ t.recovery.description }} {{ t.recovery.warning }}</span>
     </div>
-    <el-alert
-      :title="t.recovery.description"
-      :description="t.recovery.warning"
-      type="warning"
-      :closable="false"
-    />
     <div class="recovery-grid" role="list" :aria-label="t.recovery.heading">
       <code v-for="code in codes" :key="code" role="listitem">{{ code }}</code>
     </div>
-    <div class="recovery-actions">
-      <el-button size="large" @click="copyAll">{{ copyLabel }}</el-button>
-      <el-button type="primary" size="large" @click="$emit('saved')">{{ t.recovery.saved }}</el-button>
+    <div class="form-actions">
+      <button class="btn" type="button" @click="copyAll">{{ copyLabel }}</button>
+      <button class="btn btn-primary" type="button" @click="$emit('saved')">{{ t.recovery.saved }}</button>
     </div>
   </section>
 </template>

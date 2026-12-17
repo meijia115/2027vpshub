@@ -1,10 +1,5 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ElAlert, ElButton, ElCard, ElInput } from 'element-plus'
-import 'element-plus/es/components/alert/style/css'
-import 'element-plus/es/components/button/style/css'
-import 'element-plus/es/components/card/style/css'
-import 'element-plus/es/components/input/style/css'
 import { changePassword, errorMessage, isUnauthorized } from '../api'
 import { zhCN as t } from '../locales/zh-CN'
 
@@ -51,38 +46,39 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <el-card class="settings-card" shadow="never">
-    <div class="section-heading">
-      <p class="eyebrow">{{ t.password.eyebrow }}</p>
-      <h2>{{ t.password.heading }}</h2>
-      <p class="section-description">{{ t.password.description }}</p>
-    </div>
-    <form class="form-stack" novalidate @submit.prevent="submit">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <div class="field">
-        <label for="change-current-password">{{ t.password.currentLabel }}</label>
-        <el-input
-          id="change-current-password"
-          v-model="currentPassword"
-          name="current-password"
-          type="password"
-          show-password
-          size="large"
-          autocomplete="current-password"
-          :placeholder="t.password.currentPlaceholder"
-          :disabled="busy"
-        />
+  <div class="settings-panel-box">
+    <div class="settings-box-head">
+      <div>
+        <div class="settings-box-title">{{ t.password.heading }}</div>
+        <div class="card-sub">{{ t.password.description }}</div>
       </div>
-      <div class="field-grid">
+    </div>
+
+    <form class="form-stack" novalidate @submit.prevent="submit">
+      <div v-if="error" class="alert-inline err" role="alert">{{ error }}</div>
+
+      <div class="field-grid-3">
+        <div class="field">
+          <label for="change-current-password">{{ t.password.currentLabel }}</label>
+          <input
+            id="change-current-password"
+            v-model="currentPassword"
+            class="dk-input"
+            name="current-password"
+            type="password"
+            autocomplete="current-password"
+            :placeholder="t.password.currentPlaceholder"
+            :disabled="busy"
+          />
+        </div>
         <div class="field">
           <label for="change-new-password">{{ t.password.newLabel }}</label>
-          <el-input
+          <input
             id="change-new-password"
             v-model="newPassword"
+            class="dk-input"
             name="new-password"
             type="password"
-            show-password
-            size="large"
             autocomplete="new-password"
             :placeholder="t.password.newPlaceholder"
             :disabled="busy"
@@ -90,25 +86,25 @@ async function submit(): Promise<void> {
         </div>
         <div class="field">
           <label for="change-confirm-password">{{ t.password.confirmLabel }}</label>
-          <el-input
+          <input
             id="change-confirm-password"
             v-model="confirmPassword"
+            class="dk-input"
             name="confirm-password"
             type="password"
-            show-password
-            size="large"
             autocomplete="new-password"
             :placeholder="t.password.confirmPlaceholder"
             :disabled="busy"
           />
         </div>
       </div>
+
       <p class="field-hint">{{ t.password.hint }}</p>
       <div class="form-actions">
-        <el-button type="primary" size="large" native-type="submit" :loading="busy">
+        <button class="btn btn-primary" type="submit" :disabled="busy">
           {{ busy ? t.password.submitting : t.password.submit }}
-        </el-button>
+        </button>
       </div>
     </form>
-  </el-card>
+  </div>
 </template>
