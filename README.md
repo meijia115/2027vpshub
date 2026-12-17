@@ -2,12 +2,12 @@
 
 VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控制面板。项目按 `vps_hub_v2.md`（v2.0，2026-12-17）分阶段交付，代码采用 [MIT 许可证](LICENSE)。
 
-> **当前状态：M1（新项目骨架 + 签名发布底座）本地代码、测试与构建已就绪。**
-> 线上首次发布尚未执行：还需要项目所有者完成 GitHub Secrets 配置、离线备份私钥、停用旧项目对 Alwaysdata 的写入并明确确认。详见[本地测试报告](docs/M1_TEST_REPORT.md)。
+> **当前状态：M1（新项目骨架 + 签名发布底座）已完成，并通过首次线上发布验收（2026-12-17）。**
+> 最新成功发布 `0.1.0-m1.2`：GitHub Actions 全部 6 个作业通过，Alwaysdata 主源与 GitHub Release 兜底已实际下载、验签并核对 SHA-256 与大小。详见[验证与上线验收报告](docs/M1_TEST_REPORT.md)。
 
-代码已推送到新仓库的 `m1-foundation` 审查分支，便于在 GitHub 查看；`main` 尚未推送，发布工作流尚未触发。审查分支只用于代码备份/评审，不代表 M1 已上线或全部验收完成。
+`main` 已是新仓库默认分支；`m1-foundation` 保留为同一代码线的审查分支。当前 Release：<https://github.com/meijia115/2027vpshub/releases/tag/registry-v1>，最新运行：<https://github.com/meijia115/2027vpshub/actions/runs/49989782736>。
 
-2026-12-17 已完成一次**未上线前密钥轮换**：第一把私钥在尚未配置 Secrets、尚未发布前丢失且无法恢复，旧公钥作废；当前公钥指纹（SPKI DER 的 SHA-256 前 16 位）为 `c0f641fea4698e12`。新私钥尚未备份/填入 GitHub，详见[测试报告](docs/M1_TEST_REPORT.md)。
+2026-12-17 已完成一次**未上线前密钥轮换**：第一把私钥在尚未配置 Secrets、尚未发布前丢失且无法恢复，旧公钥作废；当前公钥指纹（SPKI DER 的 SHA-256 前 16 位）为 `c0f641fea4698e12`。新私钥已由项目所有者离线备份、配置到 GitHub Secrets，并已清理本机临时文件；未入库、未出现在日志中，详见[验证与上线验收报告](docs/M1_TEST_REPORT.md)。
 
 M1 只交付底座。面板目前**没有登录、2FA、权限控制或任何管理功能**，默认只监听本机 `127.0.0.1`，不能直接暴露到公网；这些安全能力属于后续里程碑。
 
@@ -130,21 +130,21 @@ HTTPS 模式至少 TLS 1.2，自动发送 HSTS；HTTP 模式不发送 HSTS。首
 
 M1 的私钥内容与私钥文件位置**绝不记录在仓库中**，只在交接消息与受保护的本机临时目录出现；公开指纹与轮换记录可以入库。需要轮换密钥时，先在受保护的仓库外新建目录并用 `scripts/generate_registry_key.mjs` 生成新对，将新公钥原子替换到仓库、同步更新 Go/Node 测试里的指纹并走正常评审与发布；生成脚本拒绝覆盖已有文件，也从不打印私钥。
 
-## 项目所有者首次发布前要做的事
+## 首次发布记录与后续发布
 
-1. **先切断旧写入**：停用旧仓库 `vpshub-ds` 的发布工作流与每日清单工作流，并按 v2.0 清理 Alwaysdata 站点根目录的旧文件。此步骤不能由发布工作流代办；新站点根目录由新项目独占。
-2. **配置三个 Secrets**，其中签名私钥来自本次生成的本机受保护临时文件；操作指引见交付消息（复制到剪贴板再粘贴，不经过终端回显）。同时把该私钥离线备份到只有自己可访问的密码管理器或加密存储。不要把秘密发进任何对话。
-3. **确认并触发首次发布**：在 GitHub 仓库 `Actions → Build signed registry snapshot → Run workflow` 手动运行，或向新仓库 `main` 推送触发。首次发布前必须取得你的明确确认；在此之前不得把它当作已上线。
-4. **填完 Secret 且确认离线备份后删除本机临时私钥文件**，并清理剪贴板。
-5. 首次运行后检查 `preflight`、`verify`、两个 `binaries`、`publish`、`verify-primary` 全部通过；从 Alwaysdata 下载清单/签名/资产，再执行一次独立验签；记录 Linux 目标机/CI 的空载内存。
+首次发布前，项目所有者已停用旧项目写入并清理旧站点、配置三个 Secrets、离线备份新私钥并明确确认。2026-12-17 首次手动派发与前两次真实发布均成功；最新 `0.1.0-m1.2` 包含 Linux amd64 空载 RSS 门禁（实测 7.64 MiB，超过 80 MiB 会让流水线失败）。
 
-本地与线上状态以[测试报告](docs/M1_TEST_REPORT.md)为准。
+后续发布：
+
+1. 通过评审后把代码或工作流改动推送到 `main`，或在 GitHub 仓库 `Actions → Build signed registry snapshot → Run workflow` 手动运行；同一时间只允许一个发布会话。
+2. 不需要重填 Secrets；它们由 GitHub 加密保存。若轮换密钥，必须重新离线备份新私钥、更新对应测试中的公开指纹并经评审后才可发布，旧私钥按作废处理。
+3. 每次检查 `preflight`、`verify`、两个 `binaries`、`publish`、`verify-primary` 全部通过；从 Alwaysdata 下载并独立验签是验收的一部分。最新状态和本次发布的原始哈希以[验证与上线验收报告](docs/M1_TEST_REPORT.md)为准。
 
 ## 工程决定与延伸阅读
 
 - [ADR-0001：M1 签名发布底座](docs/adr/0001-m1-signed-release-foundation.md)
 - [ADR-0002：M1 最小 Go 面板与低资源基线](docs/adr/0002-m1-panel-skeleton.md)
-- [M1 本地验证与测试报告](docs/M1_TEST_REPORT.md)
+- [M1 验证与上线验收报告](docs/M1_TEST_REPORT.md)
 - 需求基线：工作目录上一级的 `vps_hub_v2.md`，不在本仓库内修改。
 
 ## 许可证
