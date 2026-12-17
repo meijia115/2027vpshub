@@ -298,10 +298,12 @@ func writeFakeCertificate(args []string, now time.Time) error {
 		Subject:               pkix.Name{CommonName: "VPS Hub Panel"},
 		NotBefore:             now.Add(-time.Minute),
 		NotAfter:              now.Add(certificateDays * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		IsCA:                  false,
+		IsCA:                  true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
 	}
 	for _, item := range strings.Split(san, ",") {
 		if strings.HasPrefix(item, "IP:") {

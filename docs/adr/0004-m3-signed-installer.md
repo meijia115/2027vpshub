@@ -44,7 +44,7 @@ M3 只解决“干净 Linux VPS 一条命令安装面板本体，生成自签 HT
 
 交互：端口默认在 `20000–60999` 随机挑空闲，自填仅允许 `10000–65535` 且校验绑定；入口默认 24 位随机并复用 `auth.NormalizeEntryPath`；用户名默认 `admin` 并匹配 M2 规则；密码由 `crypto/rand` 生成 24 位并校验 M2 密码策略，手动密码不回显、二次确认。Linux 终端在**打印密码提示之前**先关闭输入回显（保持 ICANON/ISIG，读完立即恢复），避免“先打印提示、后关回显”时粘贴或自动输入被终端驱动回显的竞态；非 Linux 开发平台才退回 `term.ReadPassword`。密码通过标准输入传给现有 `vpshub init --password-stdin`，绝不出现在命令行参数、环境变量、systemd 配置、持久化文件或日志中；只在成功后的终端登录卡片显示一次。安装程序本身不写入日志文件，失败错误只显示命令名称/退出码与脱敏 stderr。
 
-证书：安装时运行 `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 365`，SAN 覆盖 `127.0.0.1`、`localhost`、探测到的公网 IPv4 与本机非回环接口地址；参数为 ECDSA P-256、SHA-256、CA:FALSE、仅 digitalSignature/serverAuth。安装程序解析并核对证书有效期、用途、SAN 后才落位。不生成或监听 80/443/8443。
+证书：安装时运行 `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 365`，SAN 覆盖 `127.0.0.1`、`localhost`、探测到的公网 IPv4 与本机非回环接口地址；参数为 ECDSA P-256、SHA-256、自签根 `CA:TRUE, pathlen:0`、仅 digitalSignature/keyCertSign + serverAuth EKU。自签服务器证书本身就是信任锚；受限根参数既阻止它签发下级 CA，也兼容 `curl --cacert server.crt`（OpenSSL 3.0 等对 CA:FALSE 叶证书直接作为 `--cacert` 会更严格）。安装程序解析并核对证书有效期、路径长度、用途、SAN 后才落位。不生成或监听 80/443/8443。
 
 systemd 沙箱：专用非特权用户，空 capability，`NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`ProtectKernel*`、`ProtectClock/Hostname/ControlGroups`、`PrivateTmp/PrivateDevices`、`ProtectProc=invisible`、`ProcSubset=pid`、`RestrictNamespaces/Realtime/SUIDSGID`、`LockPersonality`、`MemoryDenyWriteExecute`、`@system-service` 系统调用过滤、`UMask=0077`；唯一写路径 `ReadWritePaths=/var/lib/vpshub`，程序/配置只读。资源上限 `MemoryHigh=128M`、`MemoryMax=192M`、`TasksMax=64`、`LimitNOFILE=1024`；日志进 journald，`LogRateLimitIntervalSec=30s`、`LogRateLimitBurst=100`，避免日志无限增长。
 

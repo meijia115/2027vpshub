@@ -853,8 +853,11 @@ func (i *Installer) installCertificate(ctx context.Context, gid int, sanIPs []st
 		"-keyout", keyTempName, "-out", certTempName,
 		"-subj", "/CN=VPS Hub Panel",
 		"-addext", "subjectAltName=" + strings.Join(san, ","),
-		"-addext", "basicConstraints=critical,CA:FALSE",
-		"-addext", "keyUsage=critical,digitalSignature",
+		// A self-signed server certificate is its own trust anchor. Some
+		// OpenSSL/curl versions refuse a CA:FALSE leaf supplied as --cacert;
+		// pathlen:0 + EKU serverAuth keeps this a constrained trust anchor.
+		"-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
+		"-addext", "keyUsage=critical,digitalSignature,keyCertSign",
 		"-addext", "extendedKeyUsage=serverAuth",
 		"-addext", "subjectKeyIdentifier=hash",
 	}
@@ -920,8 +923,8 @@ func validateGeneratedCertificate(cert *x509.Certificate, now time.Time, expecte
 	if lifetime < 300*24*time.Hour || lifetime > 400*24*time.Hour {
 		return errors.New("证书有效期不是预期的约 365 天")
 	}
-	if cert.IsCA {
-		return errors.New("证书不应具有 CA 权限")
+	if !cert.BasicConstraintsValid || !cert.IsCA || cert.MaxPathLen != 0 || !cert.MaxPathLenZero {
+		return errors.New("自签证书必须是 pathlen:0 的受限根证书")
 	}
 	publicKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
 	if !ok || publicKey.Curve != elliptic.P256() {
@@ -930,8 +933,8 @@ func validateGeneratedCertificate(cert *x509.Certificate, now time.Time, expecte
 	if cert.SignatureAlgorithm != x509.ECDSAWithSHA256 {
 		return errors.New("证书不是使用 SHA-256 签名")
 	}
-	if cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
-		return errors.New("证书缺少 digitalSignature 用途")
+	if cert.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageCertSign) != x509.KeyUsageDigitalSignature|x509.KeyUsageCertSign {
+		return errors.New("证书缺少 digitalSignature 或 keyCertSign 用途")
 	}
 	serverAuth := false
 	for _, usage := range cert.ExtKeyUsage {
