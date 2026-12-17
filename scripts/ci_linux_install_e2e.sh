@@ -174,8 +174,18 @@ step "verify real systemd service, certificate, files and resource gate"
 sudo systemctl is-active --quiet vpshub.service || fail "vpshub.service is not active"
 sudo systemctl is-enabled --quiet vpshub.service || fail "vpshub.service is not enabled"
 sudo systemd-analyze verify /etc/systemd/system/vpshub.service || fail "systemd-analyze verify rejected the installed unit"
-curl --fail --silent --show-error --max-time 5 --cacert /etc/vpshub/tls/server.crt \
-    "https://127.0.0.1:${PANEL_PORT}/healthz" | grep -Fq '"status":"ok"' || fail "HTTPS health check with the installed certificate failed"
+# /etc/vpshub/tls is intentionally 0750 root:vpshub; the unprivileged CI user
+# must not be given access to that directory. Copy only the public certificate
+# to a private test file for curl/Python trust-anchor checks.
+CLIENT_CA="${TMP}/installed-server.crt"
+sudo cp /etc/vpshub/tls/server.crt "${CLIENT_CA}"
+sudo chown "$(id -u):$(id -g)" "${CLIENT_CA}"
+chmod 0600 "${CLIENT_CA}"
+if ! curl --fail --silent --show-error --max-time 5 --cacert "${CLIENT_CA}" \
+    "https://127.0.0.1:${PANEL_PORT}/healthz" -o "${TMP}/health.body" 2> "${TMP}/curl.err"; then
+    fail "curl with the installed certificate failed: $(tr '\n' ' ' < "${TMP}/curl.err" | cut -c1-400)"
+fi
+grep -Fq '"status":"ok"' "${TMP}/health.body" || fail "installed /healthz returned an unexpected body"
 
 assert_mode() {
     local path="$1" want="$2" actual
@@ -205,7 +215,7 @@ printf 'M3_SYSTEMD_ISOLATION_RSS_AND_TLS_HEALTH=passed\n'
 step "log in with the generated admin password and enroll/use TOTP over HTTPS"
 printf '%s\n' "${PASSWORD}" | python3 scripts/ci_login_verify.py \
     --origin "https://127.0.0.1:${PANEL_PORT}" --entry "${ENTRY}" --username "${USERNAME}" \
-    --cafile /etc/vpshub/tls/server.crt || fail "real HTTPS password + TOTP login verification failed"
+    --cafile "${CLIENT_CA}" || fail "real HTTPS password + TOTP login verification failed"
 
 step "rerun installer against existing data: must refuse, preserve data and keep service"
 before_db="$(sudo sha256sum /var/lib/vpshub/panel.db | awk '{print $1}')"
