@@ -1,9 +1,9 @@
 # ADR-0004：M3 一键安装器 v1、自签 HTTPS 与 systemd 落位
 
-- 状态：审查中（分支 `m3-installer`，未合并 `main`、未发布）
+- 状态：已接受并正式上线（2026-12-17 项目负责人评审通过并验收；合并到 `main`，发布 `0.3.0-m3.4`）
 - 日期：2026-12-17
 - 依据：`vps_hub_v2.md` §1.2、§2.1–2.2、§3.1、§6、§7；M3 任务书
-- 关联：[ADR-0003（M2 认证基座）](0003-m2-auth-security-foundation.md)、[M3 审查验证报告](../M3_TEST_REPORT.md)
+- 关联：[ADR-0003（M2 认证基座）](0003-m2-auth-security-foundation.md)、[M3 验证与上线验收报告](../M3_TEST_REPORT.md)
 
 ## 1. 范围与拆分
 
@@ -55,5 +55,12 @@ systemd 沙箱：专用非特权用户，空 capability，`NoNewPrivileges`、`P
 ## 4. 验证边界与未做
 
 - 离线测试使用临时根目录/伪造命令覆盖环境拒绝、版本解析、交互默认/校验/无回显（非 TTY 注入）、主源失败/拒绝/同意/兜底仍验签、签名/哈希/大小/清单声明篡改拒绝、已有安装拒绝、失败回滚、TLS 只信任指定证书、密码不在参数/落盘/输出重复等。Bash 引导测试只使用临时生成的测试密钥与假下载命令，不接触生产密钥、FTP 或真实发布。
-- Ubuntu runner 的只读 CI 在临时 GitHub 托管机器上用临时密钥/本地 HTTPS 镜像跑真实安装链、systemd、HTTPS 登录和 TOTP，并运行 `systemd-analyze verify`。这不验证真实公网可达、云安全组、真实 Alwaysdata 线上已发布版本（后者须在验收合并并正式发布后独立验签）；本审查分支不发布。
+- Ubuntu runner 的只读 CI 在临时 GitHub 托管机器上用临时密钥/本地 HTTPS 镜像跑真实安装链、systemd、HTTPS 登录和 TOTP，并运行 `systemd-analyze verify`；该 CI 本身不发布。正式上线由合并到 `main` 的发布运行完成，随后独立主源验签与 Debian 13 官方命令真机复验见第 5 节和 [M3 报告](../M3_TEST_REPORT.md)。仍未验证真实公网可达、云安全组/公网防火墙或 arm64 原生执行。
 - 未做：Xray/Caddy/acme.sh/网站/代理/网盘/备份/商城/完整 UI、证书自动续期、升级/重装/卸载、系统防火墙修改或云安全组 API。目标机不新增 Node/Python/Go 运行时依赖；引导脚本只用系统已有工具，安装程序为静态二进制且安装后不常驻。
+
+## 5. 上线验收结果
+
+- 2026-12-17 项目负责人评审通过两段式信任边界、测试密钥/本地镜像真机验证后再生产发布验收、仅全新安装三项决定；审查分支 `m3-installer @ 20d2c6e` 以保留历史的非快进合并提交 `37a191ea50fc502e6714c9edfd570dd95bd7a1c9` 合并到 `main`。
+- 正式发布运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139)（`run_number=4`）六个作业全部 success，发布版本 `0.3.0-m3.4`；Alwaysdata 强制上传/回读与独立 `verify-primary` 均成功，GitHub Release 兜底同步成功。未改签名密钥、Alwaysdata 强制步骤或 80 MiB 门禁。
+- 从 `https://guitu.alwaysdata.net/` 独立重新下载并验签 `0.3.0-m3.4` 的清单、签名、`SHA256SUMS`、`install.sh`、两个安装器与两个面板二进制：Ed25519、5 个资产 SHA-256/大小、7 条精确校验和、引导脚本内置版本/资产名/大小/摘要/公钥全部一致（摘要见 M3 报告）。
+- 在清理后的 Debian 13 测试机上用 README 正式一条命令从 Alwaysdata 主源安装成功：仅主源、无兜底询问；正式安装的 `/opt/vpshub/vpshub` 与线上 amd64 资产 SHA-256 一致，登录卡片正常、systemd active/enabled、严格 HTTPS `/healthz` 返回 `0.3.0-m3.4`、密码登录与 TOTP 绑定/二次验证通过；测后已清理并确认 Apache2/SSH 未受影响。随机测试凭据未写入文档。剩余未验证项为公网入站可达性、云安全组和 arm64 原生运行。

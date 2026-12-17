@@ -1,14 +1,15 @@
-# VPS Hub M3 审查验证与交付报告
+# VPS Hub M3 验证与上线验收报告
 
-> 状态：审查分支 `m3-installer` 候选实现完成，真机 Debian 13、本地回归与只读 Linux CI 全部通过（CI run [50009802532](https://github.com/meijia115/2027vpshub/actions/runs/50009802532)）。**尚未合并 `main`、尚未发布线上版本；M3 最终上线验收仍待项目负责人拍板。**
+> 状态：**已上线并通过项目负责人验收（2026-12-17）**。审查分支 `m3-installer @ 20d2c6e` 已合并到 `main`（合并提交 `37a191ea50fc502e6714c9edfd570dd95bd7a1c9`）；正式发布运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139) 全部作业 success，版本 **`0.3.0-m3.4`**。已从 Alwaysdata 主源独立下载并验签全部 5 个正式资产、清单、签名和校验和，并在清理后的 Debian 13 测试机用 README 正式官方命令完成主源安装、登录与 TOTP 复验后清理。
 
 ## 1. 结论
 
-M3 安装器 v1（仅全新安装面板本体 + 自签 HTTPS + systemd）已完成代码、离线测试、真实 Debian 13 虚拟机验收和只读审查。候选版本用一次性测试签名密钥、在回环 HTTPS 测试镜像上真机安装，验证了登录卡片、严格 HTTPS 健康检查、密码登录、TOTP 绑定/二次登录、已有安装拒绝保护、重启后服务/数据/TOTP 保留与回滚边界。没有使用生产签名私钥、没有上传 Alwaysdata、没有改动 `main` 或线上 `0.2.0-m2.3`。
+M3 安装器 v1（仅全新安装面板本体 + 自签 HTTPS + systemd）已完成开发、本地/真机/只读 CI 审查，并已由项目负责人批准合并、正式发布和上线验收。审查阶段用一次性测试密钥与回环 HTTPS 镜像验证了安装、登录卡片、严格 HTTPS 健康、密码登录、TOTP 绑定/二次登录、已有安装拒绝、重启持久性与回滚；上线后从 Alwaysdata 独立下载正式 `0.3.0-m3.4` 产物验签，并在清理后的 Debian 13 上用 README 官方一条命令从主源完成真机安装与登录/TOTP 复验。
 
 - 基线：`main @ 805e5e0227f329b2896843e65af60356f3fb6158`
 - 审查分支：`m3-installer`；代码候选提交：`3833a17f0e6877e496161b642e1e7ef69d7d4003`
-- 相关提交：`ea40860`（安装器/引导/清单/CI/文档初稿）、`17ffb52`（CI 失败定位注记）、`d99e95b`（真机发现并修复：关闭回显竞态、`[Install]` 开机自启）、`87e693a`（自签证书改为受限根以兼容严格 `curl --cacert`）、`b69893a`（修复 M2 既有测试的 base64 尾字符随机误报）、`3833a17`（CI 非特权用户复制公开证书到私有测试文件后再做客户端校验，不改 `/etc/vpshub/tls` 的 0750 权限）
+- 相关提交：`ea40860`（安装器/引导/清单/CI/文档初稿）、`17ffb52`（CI 失败定位注记）、`d99e95b`（真机发现并修复：关闭回显竞态、`[Install]` 开机自启）、`87e693a`（自签证书改为受限根以兼容严格 `curl --cacert`）、`b69893a`（修复 M2 既有测试的 base64 尾字符随机误报）、`3833a17`（CI 非特权用户复制公开证书到私有测试文件后再做客户端校验，不改 `/etc/vpshub/tls` 的 0750 权限）、`20d2c6e`（文档收尾 `[skip ci]`）
+- 最终 `main`：合并提交 `37a191ea50fc502e6714c9edfd570dd95bd7a1c9`，完整包含 `20d2c6e` 及全部代码历史；正式发布 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139)（`run_number=4`，completed/success）
 - 设计说明：[ADR-0004](adr/0004-m3-signed-installer.md)；安装用法：[README](../README.md)
 
 ## 2. 交付内容与安装器实际行为
@@ -72,7 +73,7 @@ M3 安装器 v1（仅全新安装面板本体 + 自签 HTTPS + systemd）已完�
   3. M2 既有单测 `TestPreauthTokenExpiryAndTamper` 偶然失败：它只改 base64 末尾字符，可能只改变未使用填充位而解码到相同字节；改为篡改首位，业务校验逻辑未改。修复后该测试连续运行 100 次通过。
 - **未验证项**：见第 6 节；不会用删断言、跳过步骤或假通过替代真实验证。
 
-## 5. 只读 Linux CI 结果
+## 5. 上线前只读审查 CI 结果
 
 最终代码提交 `3833a17` 的 GitHub Actions 只读运行 **[50009802532](https://github.com/meijia115/2027vpshub/actions/runs/50009802532)** 整体 **success**（`head_sha=3833a17f0e6877e496161b642e1e7ef69d7d4003`，2026-12-17）：
 
@@ -81,16 +82,61 @@ M3 安装器 v1（仅全新安装面板本体 + 自签 HTTPS + systemd）已完�
 - 工作流 `.github/workflows/m2-checks.yml`（名称 M3 review checks）只有 `contents: read`，不引用 Secrets，不发布；发布工作流 `registry.yml` 只匹配 `main`，本次分支推送未触发。
 - 本轮共出现 6 次 push CI 运行（含被新提交取消的一次）；前几次失败源于上述产品缺陷与测试夹具问题。最终绿色运行保留全部真实安装/systemd/HTTPS/登录断言，没有删减或跳过。后续文档提交使用 `[skip ci]`，不再重复触发昂贵全量流程。
 
-## 6. 尚不能真机验证与真实限制
+## 6. 正式发布与独立主源验收
 
-- **没有触发/完成 M3 正式发布**：Alwaysdata 主源上仍是 M2 `0.2.0-m2.3`；尚不能声称从 Alwaysdata 下载的 M3 清单/签名/安装程序已验签通过。需项目负责人评审通过后合并 `main`，由 `registry.yml` 正式发布，再独立下载验签。
-- 真机验证使用本地回环 HTTPS 镜像与测试密钥，不验证 GitHub 实网兜底耗时（兜底/同意逻辑由离线测试覆盖）、不验证生产 Alwaysdata 当前版本的 TLS/响应；未对真实 GitHub 反复重试。
-- 真机是 Debian 13 amd64 NAT 网络，1C2G；**未原生运行 arm64**（CI 构建 arm64 资产但不执行），未从外部网络访问面板端口，未验证云安全组/公网可达；Ubuntu 24.04 由只读 CI 的临时 runner 验证（以最终 CI 记录为准）。
-- 未确认使用虚拟机的外部快照；测试后通过只删除本次安装器/测试脚本创建的对象并核验干净来恢复测试机。未改动 Apache2/SSH/系统防火墙，未绑定 80/443/8443。
-- 证书 365 天到期后无自动续期；升级、覆盖重装、卸载、`vps_update`、`vps_openip`、`vps_reset`、Xray/Caddy/acme.sh、网站/代理/网盘/备份/商城/完整 UI 均未实现。
+### 6.1 正式发布运行
 
-## 7. 待项目负责人评审
+2026-12-17 项目负责人批准合并和正式发布。审查分支 `m3-installer @ 20d2c6e`（包含 `[skip ci]` 文档提交和全部代码）以保留历史的非快进合并提交 `37a191ea50fc502e6714c9edfd570dd95bd7a1c9` 合并到 `main`；合并后、推送前 `git diff m3-installer main` 为空。推送 `main` 触发的 **Build signed registry snapshot** 运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139)（`run_number=4`、`head_sha=37a191e`）状态 **completed / conclusion=success**。
 
-1. 是否接受“初始引导脚本靠 HTTPS 信任锚、其后所有发布内容由内置 Ed25519 公钥验签并核对大小/SHA-256”的两段式信任边界。
-2. 是否接受“只用一次性测试密钥在本地回环镜像完成真机安装，生产 Alwaysdata 发布与独立下载验签留到合并后”的交付节奏。
-3. 评审通过后再合并 `main` 并触发正式发布；届时补做从 Alwaysdata 独立下载 M3 清单/签名/引导/双架构程序的大小/SHA-256 核对，重新跑 `verify-primary`，再更新本报告为最终上线验收通过。当前请不要把审查分支或测试密钥产物视为已上线版本。
+| 发布作业 | 结果 |
+| --- | --- |
+| Preflight secrets and publisher configuration | success |
+| Frontend, Go, Node and Python checks | success（含 race 与全部离线回归） |
+| Static Linux binary (amd64) | success（面板与安装程序静态构建，冒烟与 80 MiB RSS 门禁通过） |
+| Static Linux binary (arm64) | success（面板与安装程序静态交叉构建） |
+| Sign, mirror to GitHub, publish to Alwaysdata | success（统一清单/Ed25519 签名/校验和、GitHub Release 兜底镜像、Alwaysdata 强制 FTPS 上传与回读） |
+| Independently verify published Alwaysdata release | success（从 Alwaysdata 公开主源重新下载、验签并核对每个资产） |
+
+本次正式发布版本为 **`0.3.0-m3.4`**。未改签名密钥、Alwaysdata 强制步骤或 80 MiB 门禁；未进入下一里程碑。
+
+### 6.2 独立主源验签、哈希与大小
+
+新建空目录，通过 HTTPS 从 `https://guitu.alwaysdata.net/` 实际下载正式清单、签名、`SHA256SUMS` 与全部 5 个资产（不读取流水线工作区）。验签使用仅依赖 Node 内置 `crypto` 的独立脚本，直接对清单原始字节执行 Ed25519 验证（未调用仓库验签脚本），之后才解析清单与检查文件。
+
+- 清单：`schema_version=1`、`snapshot_tag=registry-v1`、`sequence=1797496533`、`issued_at=2026-12-17T08:35:33Z`；包为 `vpshub`（`semver`/`upgrade=true`，资产键 `amd64`,`arm64`,`noarch`）与 `vpshub-installer`（`pinned`/`upgrade=false`，资产键 `amd64`,`arm64`），两包版本均为 `0.3.0-m3.4`。
+- 清单原始字节 SHA-256：`a88e9abe052d294464a1becae54f4661d7b9785628bea7dcd0152a7dde851c0d`
+- 签名文件 SHA-256：`eb8fd507d046c02304ede91b3684deecaf9d7e7c5c7e4129827d950eaf46445d`；签名为 64 字节 Ed25519 的标准 Base64 单行 + LF，独立验证通过。
+
+| 包 / 资产键 | 正式文件名 | 大小（字节） | SHA-256 |
+| --- | --- | ---: | --- |
+| `vpshub` / `amd64` | `vpshub-0.3.0-m3.4-linux-amd64` | 12,648,608 | `d920b330d9d5bfe48910af6d9288a1deddbeb7ce30fdd3bb931c27620eb4044c` |
+| `vpshub` / `arm64` | `vpshub-0.3.0-m3.4-linux-arm64` | 11,862,176 | `354220e78fe0feaf425911d0d608c9966613d3ff9d3d519a7c6f38de048ae077` |
+| `vpshub` / `noarch` | `install.sh` | 11,544 | `b1e03a35dc2086983f7ad016b7ae1a606eb540eb0b2fe3d4047b9ae80d9ff280` |
+| `vpshub-installer` / `amd64` | `vpshub-installer-0.3.0-m3.4-linux-amd64` | 11,145,376 | `c50df0a5e0490a476dac1e9e9087c2f5acd66913b5c022e2d485134f936f1fd8` |
+| `vpshub-installer` / `arm64` | `vpshub-installer-0.3.0-m3.4-linux-arm64` | 10,485,920 | `4446d80542e985423d8749429e6fe978a0e480158030dbac769f61508bcf2b9b` |
+
+- `SHA256SUMS` 实际 7 条 = 上述 5 个资产 + `deps-manifest.json` + `deps-manifest.sig`；逐条严格解析，无重复、无缺失、无多余；5 个资产大小与 SHA-256 全部与签名清单一致；独立脚本和 GNU `sha256sum --strict -c SHA256SUMS` 对 7 个文件全部 `OK`。
+- 仓库 `node scripts/verify_release.mjs --dir <新下载目录>` 结果为 `Ed25519 signature OK`、`vpshub 0.3.0-m3.4: 2 package(s), 5 asset(s) match SHA-256 and size`。
+- 下载的 `install.sh`（11,544 字节、上述 SHA-256）内嵌 `VPSHUB_VERSION='0.3.0-m3.4'`，面板/安装程序两组 `amd64`/`arm64` 的 4 个文件名、SHA-256、大小与签名清单逐项一致；嵌入公钥与仓库 `keys/registry_ed25519_public.pem` 一致，主源与 GitHub 兜底 URL 正确。
+
+### 6.3 正式线上命令 Debian 13 真机复验
+
+VM 已恢复为清理后的 Debian GNU/Linux 13 (trixie) amd64、systemd running：`/opt/vpshub`、`/var/lib/vpshub`、`/etc/vpshub`、`vpshub.service` 和 `vpshub` 用户均不存在；Apache2 在 80 端口、SSH 在 22 端口运行。
+
+- 使用当前 `main` 的 README 官方一条命令（从 `https://guitu.alwaysdata.net/install.sh` 获取，**不使用测试镜像/测试密钥**），在真实 PTY 下安装。引导输出表明默认只走 Alwaysdata 主源，**没有出现 GitHub 兜底询问**；真实下载、验签并执行了正式 `0.3.0-m3.4` 资产。
+- 安装退出码 0，登录卡片含访问地址、管理员用户名、自签证书放行说明、`sudo systemctl` 命令与防火墙提示；随机测试密码在终端日志中只出现 **1 次**（仅在登录卡片），未写入报告、代码、安装文件或 journal，验证后删除。
+- `/opt/vpshub/vpshub` 实际 JSON/二进制 SHA-256 = `d920b330d9d5bfe48910af6d9288a1deddbeb7ce30fdd3bb931c27620eb4044c`，与主源正式 `amd64` 面板资产一致。
+- `systemctl is-active` = **active**，`systemctl is-enabled` = **enabled**；`systemd-analyze verify /etc/systemd/system/vpshub.service` 通过。严格 `curl --cacert /etc/vpshub/tls/server.crt https://127.0.0.1:<端口>/healthz` 返回 `{"status":"ok","service":"vpshub","version":"0.3.0-m3.4"}`，登录入口页可访问并引用前端资产。
+- 通过 HTTPS + 证书校验完成：管理员密码首次登录 → 会话 → TOTP setup → 确认并返回 10 个恢复码 → 退出 → 再次密码登录要求 TOTP → 动态码二次验证成功 → 会话显示 TOTP 已启用；输出 `E2E_LOGIN_PASSWORD_AND_TOTP_OK`。验证后进程 `VmRSS=58,376 KiB`、`VmHWM=65,360 KiB`（登录/2FA 操作后、非严格空载），仍低于 80 MiB 门禁。
+- 权限核对通过：`panel.db`/`master.key` `600 vpshub:vpshub`，`server.key` `640 root:vpshub`，TLS 目录 `750 root:vpshub`，unit `644 root:root`，程序 `755 root:root`。
+- 测后停止并禁用、删除本次安装的服务/unit、数据/证书/配置/程序目录与专用用户/组，删除临时测试辅助目录；复核 Apache2 与 SSH 仍 active、仅 22/80 监听、`vpshub` 相关路径/用户与面板端口均不存在。测试机未使用外部快照，以清理并核验干净恢复；**本次正式复验未再次重启**，上线前同 unit 的重启持久性已在本报告第 4 节验证。
+
+## 7. 剩余限制与未验证项
+
+- 正式 `0.3.0-m3.4` 的主源下载/验签/安装已验证；**未验证公网入站可达性**（测试机为本地 NAT 且未做端口转发），也未验证云安全组/云防火墙或真实外网浏览器访问。安装器只宣称已验证本机回环 HTTPS，卡片也如此说明。
+- 未在真实 GitHub 网络故障时做人工兜底切换实测；同意/拒绝/兜底仍验签由离线测试覆盖，正式发布中 GitHub Release 镜像步骤成功。未原生运行 **arm64**（已构建/签名/下载并核对哈希，Linux CI 与 Debian VM 真机执行为 amd64）；Ubuntu 24.04 真机安装由临时 CI runner 验证，未在 Ubuntu VM 手工复验。
+- 证书 365 天到期后无自动续期；升级、覆盖重装、卸载、`vps_update`、`vps_openip`、`vps_reset`、Xray/Caddy/acme.sh、网站/代理/网盘/备份/商城/完整 UI 均未实现，不进入下一里程碑。
+
+## 8. 项目负责人评审结论
+
+2026-12-17 项目负责人评审通过并明确接受三项决定：两段式引导信任边界；审查阶段用测试密钥/本地镜像做真机验证、合并后再做生产发布验收；目前只支持全新安装。正式发布 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139) 全部作业 success，主源独立验签与 Debian 13 正式命令真机复验均通过。**M3 上线验收结论：通过。** 未改签名密钥、Alwaysdata 强制步骤或 80 MiB 门禁；后续文档提交不触发发布，下一里程碑待另行下达任务书。
