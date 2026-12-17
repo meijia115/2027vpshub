@@ -73,10 +73,24 @@ jobs:
         run: go vet ./...
 
       - name: Go unit and HTTP integration tests
-        run: go test -count=1 ./...
+        shell: bash
+        run: |
+          set +e
+          mkdir -p .work
+          go test -json -count=1 ./... > .work/go-test.json
+          test_status=$?
+          python3 scripts/ci_summarize_go_test.py .work/go-test.json
+          exit "${test_status}"
 
       - name: Go race detector tests
-        run: go test -race -count=1 ./...
+        shell: bash
+        run: |
+          set +e
+          mkdir -p .work
+          go test -json -race -count=1 ./... > .work/go-test-race.json
+          test_status=$?
+          python3 scripts/ci_summarize_go_test.py .work/go-test-race.json
+          exit "${test_status}"
 
       - name: M1 Python offline tests
         run: |
