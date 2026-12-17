@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ElAlert, ElButton, ElCard, ElInput } from 'element-plus'
-import 'element-plus/es/components/alert/style/css'
-import 'element-plus/es/components/button/style/css'
-import 'element-plus/es/components/card/style/css'
-import 'element-plus/es/components/input/style/css'
+import { computed, ref } from 'vue'
 import { ApiError, errorMessage, getSession, login, verifySecondFactor } from '../api'
 import { zhCN as t } from '../locales/zh-CN'
-import type { SessionOverview } from '../types'
+import type { CaptchaPublicInfo, SessionOverview } from '../types'
+import CaptchaWidget from '../components/CaptchaWidget.vue'
+import NavIcon from '../components/NavIcon.vue'
 
-defineProps<{
+const props = defineProps<{
   flash?: string
+  captcha?: CaptchaPublicInfo | null
 }>()
 
 const emit = defineEmits<{
@@ -21,8 +19,14 @@ const stage = ref<'password' | 'totp'>('password')
 const username = ref('')
 const password = ref('')
 const code = ref('')
+const captchaToken = ref('')
 const error = ref('')
 const busy = ref(false)
+const captchaRef = ref<InstanceType<typeof CaptchaWidget> | null>(null)
+
+const captchaRequired = computed(
+  () => Boolean(props.captcha?.enabled && props.captcha.provider && props.captcha.site_key),
+)
 
 async function finish(notice?: string): Promise<void> {
   const session = await getSession()
@@ -40,10 +44,15 @@ async function submitPassword(): Promise<void> {
     error.value = t.login.passwordRequired
     return
   }
+  if (captchaRequired.value && !captchaToken.value) {
+    error.value = t.login.captchaRequired
+    return
+  }
   busy.value = true
   try {
-    const result = await login(username.value.trim(), password.value)
+    const result = await login(username.value.trim(), password.value, captchaToken.value || undefined)
     password.value = ''
+    captchaToken.value = ''
     if (result.requires_totp) {
       stage.value = 'totp'
       code.value = ''
@@ -52,6 +61,8 @@ async function submitPassword(): Promise<void> {
     }
   } catch (caught) {
     error.value = errorMessage(caught)
+    captchaToken.value = ''
+    captchaRef.value?.reset()
   } finally {
     busy.value = false
   }
@@ -77,6 +88,8 @@ async function submitCode(): Promise<void> {
     code.value = ''
     if (caught instanceof ApiError && caught.code === 'challenge_invalid') {
       stage.value = 'password'
+      captchaToken.value = ''
+      captchaRef.value?.reset()
     }
     error.value = errorMessage(caught)
   } finally {
@@ -88,84 +101,115 @@ function backToPassword(): void {
   stage.value = 'password'
   code.value = ''
   error.value = ''
+  captchaToken.value = ''
+}
+
+function onCaptchaError(msg: string): void {
+  if (!error.value) {
+    error.value = msg
+  }
 }
 </script>
 
 <template>
-  <el-card class="auth-card" shadow="never">
-    <div class="auth-card-inner">
-      <div class="auth-intro">
-        <span class="eyebrow">{{ stage === 'password' ? t.login.eyebrow : t.panel.twoFactorLabel }}</span>
-        <h1>{{ stage === 'password' ? t.login.title : t.login.totpTitle }}</h1>
-        <p class="auth-lead">{{ stage === 'password' ? t.login.lead : t.login.totpLead }}</p>
+  <div class="login-shell">
+    <div class="login-container">
+      <div class="login-brand">
+        <div class="brand-logo" aria-hidden="true">
+          <NavIcon name="brand" />
+        </div>
+        <span class="login-brand-name">{{ t.brand }}</span>
       </div>
 
-      <el-alert v-if="flash" class="inline-alert" :title="flash" type="success" :closable="false" />
-      <el-alert v-if="error" class="inline-alert" :title="error" type="error" :closable="false" show-icon />
-
-      <form v-if="stage === 'password'" class="form-stack" novalidate @submit.prevent="submitPassword">
-        <div class="field">
-          <label for="login-username">{{ t.login.usernameLabel }}</label>
-          <el-input
-            id="login-username"
-            v-model="username"
-            name="username"
-            size="large"
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-            :placeholder="t.login.usernamePlaceholder"
-            :disabled="busy"
-          />
+      <section class="login-card">
+        <div class="login-head">
+          <h1>{{ stage === 'password' ? t.login.title : t.login.totpTitle }}</h1>
+          <p class="login-lead">{{ stage === 'password' ? t.login.lead : t.login.totpLead }}</p>
         </div>
-        <div class="field">
-          <label for="login-password">{{ t.login.passwordLabel }}</label>
-          <el-input
-            id="login-password"
-            v-model="password"
-            name="password"
-            type="password"
-            show-password
-            size="large"
-            autocomplete="current-password"
-            :placeholder="t.login.passwordPlaceholder"
-            :disabled="busy"
-          />
-        </div>
-        <el-button class="block-button" type="primary" size="large" native-type="submit" :loading="busy">
-          {{ busy ? t.login.submitting : t.login.submit }}
-        </el-button>
-      </form>
 
-      <form v-else class="form-stack" novalidate @submit.prevent="submitCode">
-        <div class="field">
-          <label for="login-code">{{ t.login.codeLabel }}</label>
-          <el-input
-            id="login-code"
-            v-model="code"
-            name="code"
-            size="large"
-            autocomplete="one-time-code"
-            autocapitalize="characters"
-            spellcheck="false"
-            maxlength="40"
-            :placeholder="t.login.codePlaceholder"
-            :disabled="busy"
-          />
-        </div>
-        <p class="field-hint">{{ t.login.totpHint }}</p>
-        <el-button class="block-button" type="primary" size="large" native-type="submit" :loading="busy">
-          {{ busy ? t.login.submittingCode : t.login.submitCode }}
-        </el-button>
-        <el-button class="block-button muted-button" text size="large" :disabled="busy" @click="backToPassword">
-          {{ t.login.back }}
-        </el-button>
-      </form>
+        <div v-if="flash" class="alert-inline ok" role="status">{{ flash }}</div>
+        <div v-if="error" class="alert-inline err" role="alert">{{ error }}</div>
 
-      <div class="auth-note">
-        <span class="auth-note-dot" aria-hidden="true"></span>
-        <span>{{ t.login.securityNote }}</span>
-      </div>
+        <form v-if="stage === 'password'" class="form-stack" novalidate @submit.prevent="submitPassword">
+          <div class="field">
+            <label for="login-username">{{ t.login.usernameLabel }}</label>
+            <input
+              id="login-username"
+              v-model="username"
+              class="dk-input"
+              name="username"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              :placeholder="t.login.usernamePlaceholder"
+              :disabled="busy"
+            />
+          </div>
+
+          <div class="field">
+            <label for="login-password">{{ t.login.passwordLabel }}</label>
+            <input
+              id="login-password"
+              v-model="password"
+              class="dk-input"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              :placeholder="t.login.passwordPlaceholder"
+              :disabled="busy"
+            />
+          </div>
+
+          <!-- Reserved Captcha slot (Turnstile / reCAPTCHA) -->
+          <div v-if="captchaRequired" class="field" data-testid="login-captcha-slot">
+            <label>{{ t.login.captchaLabel }}</label>
+            <CaptchaWidget
+              ref="captchaRef"
+              :provider="captcha?.provider || ''"
+              :site-key="captcha?.site_key || ''"
+              :disabled="busy"
+              @token="captchaToken = $event"
+              @error="onCaptchaError"
+            />
+          </div>
+
+          <button class="btn btn-primary btn-lg btn-block" type="submit" :disabled="busy">
+            {{ busy ? t.login.submitting : t.login.submit }}
+          </button>
+        </form>
+
+        <form v-else class="form-stack" novalidate @submit.prevent="submitCode">
+          <div class="field">
+            <label for="login-code">{{ t.login.codeLabel }}</label>
+            <input
+              id="login-code"
+              v-model="code"
+              class="dk-input mono"
+              name="code"
+              autocomplete="one-time-code"
+              autocapitalize="characters"
+              spellcheck="false"
+              maxlength="40"
+              :placeholder="t.login.codePlaceholder"
+              :disabled="busy"
+            />
+          </div>
+          <p class="field-hint">{{ t.login.totpHint }}</p>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" :disabled="busy">
+            {{ busy ? t.login.submittingCode : t.login.submitCode }}
+          </button>
+          <button class="btn btn-lg btn-block" type="button" :disabled="busy" @click="backToPassword">
+            {{ t.login.back }}
+          </button>
+        </form>
+
+        <div class="login-note">
+          <span class="dot" aria-hidden="true" />
+          <span>{{ t.login.securityNote }}</span>
+        </div>
+      </section>
+
+      <div class="login-footer">{{ t.footer }}</div>
     </div>
-  </el-card>
+  </div>
 </template>
