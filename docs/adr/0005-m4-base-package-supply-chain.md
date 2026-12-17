@@ -1,6 +1,6 @@
 # ADR-0005：M4 底座软件签名源（Xray-core 与 Caddy）
 
-- 状态：审查中（2026-12-17），审查分支 `m4-base-packages`；未合并 `main`，未发布 Alwaysdata
+- 状态：已接受并正式上线（2026-12-17 项目负责人评审通过；审查分支 `m4-base-packages` 已非快进合并到 `main`，合并提交 `e77b9fbbb8ab0ac509febfa7f02398714b0e1f18`；发布运行 [50017336238](https://github.com/meijia115/2027vpshub/actions/runs/50017336238) 全部成功，发布版本 **`0.4.0-m4.5`**）
 - 依据：`vps_hub_v2.md` §1.3、§6.2、§7；M4 任务书
 - 关联：[ADR-0001（签名发布底座）](0001-m1-signed-release-foundation.md)、[ADR-0004（M3 签名安装器）](0004-m3-signed-installer.md)、[M4 审查交付报告](../M4_REVIEW_REPORT.md)
 
@@ -49,3 +49,10 @@ M4 只补软件供应链：把两个底座软件的官方正式发布采集进�
 - 实测官方 Caddy `v2.11.9` tar.gz 根成员为 `LICENSE`、`README.md`、`caddy`；下阶段同样需安全解包并保留许可证。M4 不解包、不落位、不生成任何单元或配置。
 - 上游摘要校验：Caddy 的 `.sig`/`.pem`（cosign 签名）本轮未验证，使用官方 HTTPS release 的 `checksums.txt`（SHA-512）、API `digest`（若存在）以及本项目受签 Ed25519 清单建立信任；如未来需要上游签名验证，作为后续增强项评审。
 - 已知限制：未验证 GitHub 之外的镜像（按需求只用官方 release）；未登录的 GitHub API 在共享 IP 可能限流，CI 使用自动只读 token，本地复现可用自己的 `GITHUB_TOKEN` 环境变量，失败时不会写死旧版本伪装成功。
+
+## 7. 上线验收结果
+
+- 2026-12-17 项目负责人评审通过审查分支 `m4-base-packages`；以保留历史的非快进合并提交 `e77b9fbbb8ab0ac509febfa7f02398714b0e1f18` 合并到 `main` 并推送。发布运行 [50017336238](https://github.com/meijia115/2027vpshub/actions/runs/50017336238)（`run_number=5`，completed/success，4m35s）的 `preflight`、`verify`（含 Go race、Python 53 项、Node 31 项）、`Static Linux binary (amd64)`、`Static Linux binary (arm64)`（含 80 MiB RSS 门禁）、`publish`、`verify-primary` 六个作业全部 success。
+- 正式发布版本 **`0.4.0-m4.5`**；实际采集到 Xray-core **`v26.11.9`**、Caddy **`v2.11.9`**（发布时最新，以主源签名清单为准），四个架构归档均带版本化文件名并列入同一清单。
+- 上线后从 `https://guitu.alwaysdata.net/` 独立下载清单、签名、`SHA256SUMS` 与全部 9 个资产共 12 个文件：仓库固定公钥 Ed25519 验签通过；9 资产 SHA-256 与大小、11 条 `SHA256SUMS` 精确无缺失无多余、Xray `upgrade: true`/Caddy `upgrade: false` 与 repo/policy/version/文件名、`install.sh` 的版本及 12 项内嵌面板/安装器值全部与签名清单一致；M3 引导脚本的声明兼容性通过（详见 [M4 上线验收报告](../M4_REVIEW_REPORT.md)）。
+- 本次发布未修改签名密钥、Alwaysdata 强制上传/回读步骤或 80 MiB 门禁；未安装/启动 Xray/Caddy，未进入下一里程碑；剩余限制见验收报告。

@@ -2,15 +2,13 @@
 
 VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控制面板。项目按 `vps_hub_v2.md`（v2.0，2026-12-17）分阶段交付，代码采用 [MIT 许可证](LICENSE)。
 
-> **当前状态：M3 安装器 v1 已通过负责人评审、合并到 `main` 并正式发布；最新线上版本 `0.3.0-m3.4`。发布运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139) 的六个作业全部 success，Alwaysdata 强制上传回读与独立 `verify-primary` 通过；已从主源独立下载核对全部正式资产，并在清理后的 Debian 13 测试机用 README 官方一条命令完成正式签名资产的真实安装、登录与 2FA 复验。**
+> **当前状态：M4 底座软件签名源已通过负责人评审、合并到 `main` 并正式上线；最新线上版本 `0.4.0-m4.5`。** 正式发布运行 [50017336238](https://github.com/meijia115/2027vpshub/actions/runs/50017336238)（`run_number=5`，4m35s）的六个作业全部 success：preflight、verify（含 Go race、Python/Node 离线回归）、amd64/arm64 构建（含 80 MiB RSS 门禁）、publish（采集 Xray/Caddy 官方最新并强制上传 Alwaysdata/回读）、独立 verify-primary。已从主源独立下载并验签 12 个文件，9 个资产 SHA-256/大小与 11 条 `SHA256SUMS` 全部一致。M4 仅补供应链，未安装/启动 Xray/Caddy。
 >
-> M3 范围与实现见 [ADR-0004](docs/adr/0004-m3-signed-installer.md) 和 [M3 验证与上线验收报告](docs/M3_TEST_REPORT.md)。M2 已发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`，上线验收见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md)。
+> M4 本次正式发布实际采集 Xray-core **`v26.11.9`**、Caddy **`v2.11.9`**（发布时最新，以主源签名清单为准）；设计与上线验收证据见 [ADR-0005](docs/adr/0005-m4-base-package-supply-chain.md)、[M4 上线验收报告](docs/M4_REVIEW_REPORT.md)。
 >
-> M2 设计与资源证据：[ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)；Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁。历史审查分支仍保留：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。
->
-> **M4 底座软件签名源审查中（未上线）**：审查分支 `m4-base-packages` 在同一签名发布链路上新增 Xray-core 与 Caddy 官方最新正式版采集、上游摘要校验与 4 包统一清单；**未合并 `main`、未发布 Alwaysdata/GitHub Release**，线上仍为 `0.3.0-m3.4`。设计与证据见 [ADR-0005](docs/adr/0005-m4-base-package-supply-chain.md)、[M4 审查交付报告](docs/M4_REVIEW_REPORT.md)。
+> 历史：M3 安装器 v1 已上线（`0.3.0-m3.4`，发布运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139)），见 [ADR-0004](docs/adr/0004-m3-signed-installer.md)、[M3 验证与上线验收报告](docs/M3_TEST_REPORT.md)；M2 已发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`，见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md)。M2 设计与资源证据：[ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)；Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁。
 
-## M3 一键安装（已上线，最新版本 `0.3.0-m3.4`）
+## M3 一键安装（已上线，M3 版本 `0.3.0-m3.4`）
 
 目标：在一台干净的 Debian 12+ 或 Ubuntu 24.04+（amd64/arm64）VPS 上，只安装 VPS Hub 面板本体、自签 HTTPS 证书与 systemd 服务。Xray、Caddy、acme.sh、系统防火墙管理、升级/重装/卸载向导均**不在 M3 范围**；不会监听 80/443/8443。
 
@@ -22,7 +20,7 @@ VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控�
 bash -c 'set -u; p=https://guitu.alwaysdata.net/install.sh; g=https://github.com/meijia115/2027vpshub/releases/download/registry-v1/install.sh; f=$(mktemp) || exit 1; t=0; trap "rm -f -- \"$f\"" EXIT; if ! curl -fsSL --connect-timeout 15 --max-time 180 --proto "=https" --proto-redir "=https" "$p" -o "$f"; then printf "%s\n" "Alwaysdata 主源引导脚本下载失败（网络超时、DNS、证书或站点不可用）。是否明确同意改用 GitHub 兜底源？[y/N]（只有 y/yes 才同意）：" >&2; IFS= read -r a || a=; case "${a,,}" in y|yes|是) t=1;; *) printf "你未同意切换，已安全退出。\n" >&2; exit 1;; esac; curl -fsSL --connect-timeout 15 --max-time 180 --proto "=https" --proto-redir "=https" "$g" -o "$f" || { printf "GitHub 兜底源也下载失败，已安全退出。\n" >&2; exit 1; }; fi; if [ "$t" = 1 ]; then sudo bash "$f" --fallback-consented; else sudo bash "$f"; fi'
 ```
 
-> 上述 Alwaysdata 主源与 GitHub Release 兜底现在均为已验签的 M3 正式版本；这也是本次 Debian 13 正式主源验收实际执行的命令。请勿直接用 `curl ... | sudo bash`：安装器需要终端读取中文交互问题和隐藏密码，本命令先把引导脚本存入私有临时文件，再以 `sudo bash` 运行。
+> 上述 Alwaysdata 主源与 GitHub Release 兜底提供当前正式的已验签引导（现为 M4 版本 `0.4.0-m4.5`；M4 只扩充清单，未改变 M3 安装器的安装行为，仍只安装面板本体，不安装 Xray/Caddy）。此命令也是 M3 Debian 13 正式主源验收实际执行的命令。请勿直接用 `curl ... | sudo bash`：安装器需要终端读取中文交互问题和隐藏密码，本命令先把引导脚本存入私有临时文件，再以 `sudo bash` 运行。
 
 安装过程中：
 
@@ -42,9 +40,11 @@ bash -c 'set -u; p=https://guitu.alwaysdata.net/install.sh; g=https://github.com
 - 只读审查 CI：`.github/workflows/m2-checks.yml`（名称 M3 review checks，触发分支含 `m3-installer`），无生产 Secrets，不发布。Ubuntu 作业会真实执行引导脚本、验签下载、安装布局、systemd 服务、HTTPS 健康、登录/2FA 及已有安装拒绝保护。正式发布由合并到 `main` 触发，不走只读审查 CI。
 - 本地离线测试：`go test ./internal/installer ./cmd/vpshub-installer`、`python3 -m unittest scripts.tests.test_install_bootstrap`；全部测试命令见下文“本地开发与测试”。
 
-## M4 底座软件签名源（审查中，未上线）
+## M4 底座软件签名源（已上线，当前版本 `0.4.0-m4.5`）
 
 M4 只补软件供应链：把 **Xray-core（官方 `XTLS/Xray-core`）** 与 **Caddy（官方 `caddyserver/caddy`）** 的官方正式“发布时最新”版本纳入新项目自己的同一份受签清单，供下一里程碑安装器消费。**本轮不安装/启动 Xray 或 Caddy，不写 systemd 单元或服务配置，不改面板 Go/前端/认证，也不改 `install.sh`/`vpshub-installer` 的部署逻辑。**
+
+M4 已于 2026-12-17 通过负责人评审，以非快进合并提交 `e77b9fbbb8ab0ac509febfa7f02398714b0e1f18` 合并到 `main` 并正式发布 `0.4.0-m4.5`（运行 [50017336238](https://github.com/meijia115/2027vpshub/actions/runs/50017336238) 全部作业 success）；从 Alwaysdata 独立验签 12 个文件通过。发布时实际采集 Xray-core `v26.11.9`、Caddy `v2.11.9`（以主源签名清单为准），完整资产 SHA-256 与独立验收见 [M4 上线验收报告](docs/M4_REVIEW_REPORT.md)。
 
 | 包 | 官方仓库 | 版本策略 | 允许升级 | amd64 / arm64 官方资产与上游摘要 |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ M4 只补软件供应链：把 **Xray-core（官方 `XTLS/Xray-core`）** 与 **
 - `scripts/collect_upstream.py` 每次现查官方 release 的 `releases/latest`，精确匹配资产名（Xray arm64 只接受 `-arm64-v8a`；Caddy 只接受版本段去掉前缀 `v` 的 `_linux_amd64.tar.gz` / `_linux_arm64.tar.gz`），拒绝预发布/草稿、错误命名、缺架构、非官方下载地址与摘要不符；GitHub API `digest` 若存在也必须匹配。下载只写私有暂存目录，两个包全部校验通过后才原子落盘版本化归档（`xray-<tag>-linux-<arch>.zip`、`caddy-<tag>-linux-<arch>.tar.gz`）与计划；任何失败都会清理本次暂存/已移动文件，不生成半套清单。下载内容从不执行。
 - `registry.yml` 在原有面板/安装器计划之后采集并合并为一份清单：**4 个包（`vpshub`、`vpshub-installer`、`xray`、`caddy`）、9 个资产**；仍按磁盘实际字节计算哈希与大小、同一个 Ed25519 签名、`SHA256SUMS`、GitHub Release 兜底、Alwaysdata 强制上传/回读与独立 `verify-primary`。版本前缀改为 `0.4.0-m4.<run_number>`，面板/安装器同步，M3 `install.sh` 的清单声明约定不变。Alwaysdata 缺凭据或失败仍必败；不新增 Secrets，采集只使用 GitHub 自动提供、短暂的只读 `GITHUB_TOKEN` 调 `api.github.com`。
 - `verify_release.mjs` 先验签再逐个核对所有包、所有资产的大小与 SHA-256，并明确检查 Xray/Caddy 的官方仓库、`latest` 策略、`upgrade`（true/false）、稳定版本标签、恰好 `amd64`/`arm64` 与固定文件名规则；Xray 改字节、Caddy 改大小、清单改任意字节均拒绝。
-- 只读审查 CI `m2-checks.yml`（名称 M4 review checks）新增 `m4-base-packages` 触发分支，并在该分支运行真实上游 dry-run（只采集，输出/上传版本、官方文件名与 SHA-256 元数据报告；不签名发布）；完整测试与真实 dry-run 结果见 [M4 审查交付报告](docs/M4_REVIEW_REPORT.md)。
+- 只读审查 CI `m2-checks.yml`（名称 M4 review checks）新增 `m4-base-packages` 触发分支，并在该分支运行真实上游 dry-run（只采集，输出/上传版本、官方文件名与 SHA-256 元数据报告；不签名发布）；完整测试与真实 dry-run 结果见 [M4 上线验收报告](docs/M4_REVIEW_REPORT.md)。
 - 归档本轮保持上游原样：实测 Xray zip 根成员为 `xray`、`geosite.dat`、`geoip.dat`、`README.md`、`LICENSE`；Caddy tar.gz 根成员为 `caddy`、`README.md`、`LICENSE`。安全解包、落位、许可证保留、服务配置与升级回滚全部留给下一里程碑，详见 [ADR-0005](docs/adr/0005-m4-base-package-supply-chain.md)。
 
 ## M2 交付了什么
@@ -152,14 +152,14 @@ python3 scripts/collect_upstream.py --out .work/upstream-dist \
 | `docs/adr/0001…0002`、`docs/M1_TEST_REPORT.md` | M1 发布底座/骨架/线上验收历史记录（M1 报告的当时证据不变，顶部仅加 M2 后续状态注记） |
 | `docs/adr/0003-m2-auth-security-foundation.md`、`docs/M2_TEST_REPORT.md` | M2 设计决定、依赖与资源/测试/验收报告 |
 | `docs/adr/0004-m3-signed-installer.md`、`docs/M3_TEST_REPORT.md` | M3 自签安装、信任边界、权限/回滚设计与真机/正式上线验收证据 |
-| `docs/adr/0005-m4-base-package-supply-chain.md`、`docs/M4_REVIEW_REPORT.md` | M4 Xray/Caddy 官方源采集、摘要/升级策略、4 包签名清单设计与审查证据 |
+| `docs/adr/0005-m4-base-package-supply-chain.md`、`docs/M4_REVIEW_REPORT.md` | M4 Xray/Caddy 官方源采集、摘要/升级策略、4 包签名清单设计与上线验收证据 |
 | `.github/workflows/registry.yml` | 唯一发布工作流（只在 `main` 触发）：M4 构建面板/安装程序、渲染 `install.sh`、采集 Xray/Caddy 官方最新正式版并合并为统一 4 包签名清单，强制上传 Alwaysdata/回读/独立验签；审查分支与纯文档推送不会运行它 |
 | `.github/workflows/m2-checks.yml` | 只读审查 CI（文件名沿用）：前端类型检查/构建、gofmt/vet/测试/race、Python/Node 离线回归、Linux 静态二进制与 80 MiB RSS 门禁、临时 Ubuntu 真实安装/systemd/HTTPS/登录 2FA 作业，以及在 M4 审查分支/手动审查时运行的真实上游 dry-run（只读、无发布）；不读取仓库 Secrets |
 | `scripts/` | M1/M2 签名、清单、校验和、发布与独立验签；M3 引导模板/渲染；M4 `collect_upstream.py` 官方源采集与 `combine_plans.py` 计划合并、离线测试和只读 CI 辅助脚本。目标机运行时不依赖 Go/Node/Python |
 
 ## 发布契约（M1/M2 红线，M3 追加安装资产，M4 追加底座包）
 
-`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M4 保留这条链的验签、哈希、强制上传与回读逻辑，只在评审验收后合并 `main` 时由 `registry.yml` 发布。M4 审查分支期间不替换线上 M3 版本（`0.3.0-m3.4`），不合并 `main`，也不发布 Alwaysdata/GitHub Release。
+`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M4 保留这条链的验签、哈希、强制上传与回读逻辑，已通过评审并以 `--no-ff` 合并到 `main` 后由 `registry.yml` 正式发布 `0.4.0-m4.5`（当前线上版本）。本次发布未改签名密钥、Alwaysdata 强制步骤或 80 MiB 门禁。
 
 ### 清单与签名
 
@@ -168,7 +168,7 @@ python3 scripts/collect_upstream.py --out .work/upstream-dist \
 - `deps-manifest.sig` 是 64 字节 Ed25519 签名值的标准 Base64 单行 + LF，签名对象是清单**原始字节**。签名前确认私钥与仓库公钥为同一对；签名后先用仓库公钥验签，再生成 `SHA256SUMS`。
 - `SHA256SUMS` 只覆盖清单实际声明的资产、`deps-manifest.json`、`deps-manifest.sig`，按文件名排序；上传器再次核对清单/签名/校验和/资产并拒绝多余或缺失文件。
 - **Alwaysdata 上传顺序**：全部资产 → `deps-manifest.sig` → `deps-manifest.json` → `SHA256SUMS`；每个文件先写隐藏临时名再改名，先 FTPS 回读、全部结束后再公开 HTTPS 回读。缺 `ALWAYSDATA_FTP_USER`/`ALWAYSDATA_FTP_PASSWORD`、上传/改名/回读失败、公开 HTTPS 内容不一致都会使工作流失败；没有跳过开关。最后独立 `verify-primary` 作业重新从 Alwaysdata 下载、验签并核对每个资产 SHA-256 与大小。
-- 版本/标签：线上仍为 M3 `0.3.0-m3.4`（M4 审查中，尚未发布）；M4 发布工作流的版本前缀为 `0.4.0-m4.<GITHUB_RUN_NUMBER>`（面板与安装器同步），滚动 Release 标签仍 `registry-v1`。M1/M2/M3 历史发布与报告保留。
+- 版本/标签：当前线上为 M4 **`0.4.0-m4.5`**（`0.4.0-m4.<GITHUB_RUN_NUMBER>`，面板与安装器同步；发布时实际采集 Xray-core `v26.11.9`、Caddy `v2.11.9`），滚动 Release 标签仍 `registry-v1`。历史 M1/M2/M3 发布与报告保留。
 - 切源红线：安装器默认只访问 Alwaysdata 主源；主源网络下载失败时必须用中文说明原因并取得用户明确同意后才可访问 GitHub 兜底，拒绝即退出；签名/哈希/大小失败立即终止且不切源。M3 首次实现了这个下载器/引导流程，并保留“同意后仍先验签”的规则。
 
 ### 当前内置公钥
@@ -201,7 +201,9 @@ M4 没有新增 Secrets，也没有向代码、日志、测试夹具、文档或
 - **M3 独立主源验收**：从 `https://guitu.alwaysdata.net/` 实际下载正式 `deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`install.sh`、两个 `vpshub-installer` 与两个 `vpshub` 面板二进制；仅用 Node 内置 `crypto` 的独立验签与仓库 `verify_release.mjs` 均通过，5 个资产 SHA-256 与大小全部匹配，`SHA256SUMS` 7 条精确无多余且 GNU `sha256sum --strict -c` 全 OK；`install.sh` 内的版本、资产名、4 组大小/摘要、内置公钥和来源 URL 与签名清单/仓库公钥一致。完整哈希见 [M3 报告](docs/M3_TEST_REPORT.md)。
 - **M3 真机复验**：在清理后的 Debian 13 测试机运行本 README 的官方一条命令，确认默认只走 Alwaysdata 主源且未出现兜底询问；成功安装正式签名资产（`/opt/vpshub/vpshub` 的 SHA-256 与线上 amd64 资产一致），登录卡片正常、密码仅显示一次、systemd active/enabled、严格 `curl --cacert` 的 `/healthz` 返回版本 `0.3.0-m3.4`、管理员密码登录与 TOTP 绑定/二次验证成功；测后清理并确认 Apache2/SSH 仍 active、仅 22/80 端口监听。随机测试密码未写入报告。
 - **M3 上线验收结论：通过，可按已评审范围交付。** 本次发布未改签名密钥、Alwaysdata 强制步骤或 80 MiB 门禁；README/报告/ADR 等纯文档收尾提交不匹配 `registry.yml` 触发路径，不会再次发版。
-- **M4 审查中（2026-12-17，未合并、未发布）**：审查分支 `m4-base-packages`（功能提交 `d6523a0`、测试与首版报告 `2fef508`）推送后只触发只读 `m2-checks.yml` 运行 [50014581187](https://github.com/meijia115/2027vpshub/actions/runs/50014581187)，`verify`（含 Go race、Python 53 项、Node 31 项、80 MiB RSS 门禁）、`installer-linux-e2e` 与 `upstream-dry-run` 三个作业全部 success；`registry.yml` 未触发、未读取生产 Secrets、未触碰 Alwaysdata。真实上游 dry-run 采集到 Xray-core `v26.11.9`、Caddy `v2.11.9`，四个官方归档与上游摘要（及 GitHub API `digest`）全部核对通过；详情与 SHA-256 见 [M4 审查交付报告](docs/M4_REVIEW_REPORT.md)。等待项目负责人评审后再决定合并与正式发布；线上仍为 M3 `0.3.0-m3.4`。
+- **M4 发布（2026-12-17）**：负责人评审通过审查分支 `m4-base-packages @ b748d3e` 后，以保留历史的非快进合并提交 `e77b9fbbb8ab0ac509febfa7f02398714b0e1f18` 合并到 `main` 并推送。正式发布运行 [50017336238](https://github.com/meijia115/2027vpshub/actions/runs/50017336238)（`run_number=5`，4m35s）的六个作业全部 success：`preflight`、`verify`（含 Go race、Python 53 项、Node 31 项）、amd64/arm64 `binaries`（含 80 MiB RSS 门禁）、`publish`（采集 Xray/Caddy 官方最新、统一清单签名、GitHub 兜底、Alwaysdata 强制上传回读）、独立 `verify-primary`。发布版本 **`0.4.0-m4.5`**，实际采集 Xray-core **`v26.11.9`**、Caddy **`v2.11.9`**。
+- **M4 独立主源验收**：从 `https://guitu.alwaysdata.net/` 独立重新下载清单、签名、`SHA256SUMS` 与全部 9 个资产（12 个文件），仅用 Node 内置 `crypto` 的独立脚本配合仓库固定公钥验签通过；9 资产 SHA-256/大小、11 条 `SHA256SUMS`、Xray/Caddy 的升级/仓库/策略/版本/文件名、`install.sh` 版本与 12 项内嵌值、M3 声明兼容性全部通过。完整摘要与证据见 [M4 上线验收报告](docs/M4_REVIEW_REPORT.md)。
+- **M4 审查阶段记录（历史）**：审查分支推送触发只读 `m2-checks.yml` 运行 [50014581187](https://github.com/meijia115/2027vpshub/actions/runs/50014581187)，`verify`、`installer-linux-e2e`（M3 真实 Ubuntu 安装 E2E）与 `upstream-dry-run` 三个作业全部 success；详情见 [M4 上线验收报告](docs/M4_REVIEW_REPORT.md) 第 5 节。
 
 ## 工程决定与延伸阅读
 
@@ -213,7 +215,7 @@ M4 没有新增 Secrets，也没有向代码、日志、测试夹具、文档或
 - [M1 验证与上线验收报告](docs/M1_TEST_REPORT.md)
 - [M2 验证与交付报告](docs/M2_TEST_REPORT.md)
 - [M3 验证与上线验收报告](docs/M3_TEST_REPORT.md)
-- [M4 审查交付报告](docs/M4_REVIEW_REPORT.md)
+- [M4 上线验收报告](docs/M4_REVIEW_REPORT.md)
 - 需求基线：工作目录上一级的 `vps_hub_v2.md`，不在本仓库内修改。
 
 ## 许可证
