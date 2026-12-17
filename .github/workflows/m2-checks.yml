@@ -172,6 +172,7 @@ jobs:
           echo "M2_REVIEW_IDLE_RSS_KIB=${rss_kib}"
           echo "M2_REVIEW_IDLE_RSS_MIB=${rss_mib}"
           echo "M2_REVIEW_PEAK_RSS_KIB=${hwm_kib}"
+          echo "::notice title=M2 Linux idle RSS::M2_REVIEW_IDLE_RSS_KIB=${rss_kib}; M2_REVIEW_IDLE_RSS_MIB=${rss_mib}; M2_REVIEW_VMHWM_KIB=${hwm_kib}; M2_LIMIT_KIB=81920"
           {
             echo "### VPS Hub M2 review Linux amd64 idle memory"
             echo ""
