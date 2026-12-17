@@ -12,7 +12,7 @@
 4. **服务器超时与退出**：`ReadHeaderTimeout=5s`、`ReadTimeout=15s`、`WriteTimeout=30s`、`IdleTimeout=60s`、最大请求头 64 KiB；收到 SIGINT/SIGTERM 后在默认 10 秒内 `Shutdown` 排空请求，超时则强制关闭并返回错误。只依赖 `context` 取消，不启用后台轮询。
 5. **请求日志与错误**：结构化 `slog` 只记录方法、路径（不含查询串）、状态码、毫秒耗时；健康检查降到 Debug，避免监控刷日志。错误响应不回显内部信息；recover 中间件捕获 panic、记录不含 panic 值和请求头的日志、返回通用 500。路径由 Go 1.22+ `ServeMux` 与单段资源名校验双重约束，避免穿越和目录列表。
 6. **前端按需**：Vue 3.5、TypeScript 5.9 严格模式、Vite 8、Element Plus 2.14。只从 `element-plus/es/components/...` 导入三个组件及其 CSS，不使用全量 `app.use(ElementPlus)`；中文文案集中在 `web/src/locales/zh-CN.ts`，不加载外部字体/CDN。M1 没有前端路由和管理页，保持极小构建体积。
-7. **内存基线**：在 Windows 10 开发机实际启动程序，访问健康接口、首页、JS/CSS/favicon 后静置 2 秒测得 **工作集 9.21 MiB**、峰值 9.22 MiB、私有提交 46.26 MiB；静态二进制 amd64 **7,475,360 字节**、arm64 **6,946,976 字节**。Windows 工作集与 Linux RSS 的定义不完全相同，因此该数据是 M1 本地开发基线，不能冒充 1C1G Linux 目标机实测。Linux CI 首次运行后应补充 `/proc/<pid>/status` 的 `VmRSS` 记录；目标仍是空载常驻 RSS ≤ 80 MiB，目前没有放宽目标。
+7. **内存基线**：在 Windows 10 开发机实际启动程序，访问健康接口、首页、JS/CSS/favicon 后静置 2 秒测得 **工作集 9.06 MiB**、峰值 9.06 MiB、私有提交 46.08 MiB（未上线前密钥轮换后用新公钥重建二进制的实测）；静态二进制 amd64 **7,475,360 字节**、arm64 **6,946,976 字节**。Windows 工作集与 Linux RSS 的定义不完全相同，因此该数据是 M1 本地开发基线，不能冒充 1C1G Linux 目标机实测。Linux CI 首次运行后应补充 `/proc/<pid>/status` 的 `VmRSS` 记录；目标仍是空载常驻 RSS ≤ 80 MiB，目前没有放宽目标。
 8. **公开密钥内置入口**：`keys` 包直接嵌入并返回公钥副本，`internal/registry` 再用它验签。测试只用临时生成的测试密钥；生产私钥从不出现在仓库、日志或测试夹具中。M1 的 `VerifyManifest` 只作为后续安装/升级的信任原语，尚未接入下载流程。
 
 ## 未做 / 边界

@@ -3,10 +3,16 @@ package keys
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"testing"
 )
+
+// Updated deliberately on every approved key rotation. The old unreleased M1
+// key (fingerprint e3eb32ebdc14b953) was lost before use and is revoked.
+const expectedRegistryPublicKeyFingerprint = "c0f641fea4698e12"
 
 func TestRegistryPublicKeyIsEd25519SPKI(t *testing.T) {
 	t.Parallel()
@@ -25,6 +31,10 @@ func TestRegistryPublicKeyIsEd25519SPKI(t *testing.T) {
 	key, ok := parsed.(ed25519.PublicKey)
 	if !ok || len(key) != ed25519.PublicKeySize {
 		t.Fatal("registry public key is not an Ed25519 SPKI key")
+	}
+	sum := sha256.Sum256(block.Bytes)
+	if got := hex.EncodeToString(sum[:])[:16]; got != expectedRegistryPublicKeyFingerprint {
+		t.Fatalf("embedded registry public key fingerprint = %s, want %s; update all trust references only as part of an approved key rotation", got, expectedRegistryPublicKeyFingerprint)
 	}
 }
 

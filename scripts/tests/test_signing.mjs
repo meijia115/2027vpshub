@@ -17,6 +17,7 @@ import {
   publicKeyToPem,
   readPublicKeyFile,
   signBytes,
+  shortPublicKeyFingerprint,
   verifyBytes,
 } from "../lib/ed25519.mjs";
 
@@ -101,12 +102,15 @@ test("signature file format rejects trailing junk and multiline input", () => {
   }
 });
 
-test("repository public key is a public-only Ed25519 SPKI PEM", () => {
+test("repository public key is public-only Ed25519 and matches the rotated fingerprint", () => {
   const raw = fs.readFileSync(CANONICAL_PUBLIC_KEY_PATH, "utf8");
   assert.match(raw, /^-----BEGIN PUBLIC KEY-----\n/);
   assert.equal(raw.includes("PRIVATE"), false);
   assert.equal(loadPublicKey(raw).asymmetricKeyType, "ed25519");
-  assert.equal(readPublicKeyFile().asymmetricKeyType, "ed25519");
+  const publicKey = readPublicKeyFile();
+  assert.equal(publicKey.asymmetricKeyType, "ed25519");
+  // Approved pre-release rotation: the lost key had fingerprint e3eb32ebdc14b953.
+  assert.equal(shortPublicKeyFingerprint(publicKey), "c0f641fea4698e12");
 });
 
 test("sign CLI matches pinned key, stays quiet about secrets, and verifier rejects tampering", (t) => {

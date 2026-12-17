@@ -44,21 +44,28 @@
 
 ## 3. 本地签名预演（不是线上发布）
 
-使用本次新生成的正式 Ed25519 密钥，写入被 `.gitignore` 忽略的本地 `dist/`。私钥只通过受本机 ACL 保护的临时文件进入签名进程的环境变量，没有出现在命令输出、测试日志或仓库中。
+使用轮换后的新 Ed25519 密钥，写入被 `.gitignore` 忽略的本地 `dist/`。私钥只通过受本机 ACL 保护的临时文件进入签名进程的环境变量，没有出现在命令输出、测试日志或仓库中。
 
 | 项目 | 实测值 |
 | --- | --- |
 | 公钥文件 | `keys/registry_ed25519_public.pem`（SPKI PEM，仅公钥） |
-| 公钥 SPKI DER 的 SHA-256 前 16 位（指纹） | `e3eb32ebdc14b953` |
-| 公钥文件 SHA-256 | `868656a4c04b3f10adf43ccdbede01e568728753688628d670b89716e297aaf7` |
+| 公钥 SPKI DER 的 SHA-256 前 16 位（指纹） | `c0f641fea4698e12` |
+| 公钥文件 SHA-256 | `00c1685f8f8dfce1e5d3a7f859e1e933abd5406e52c26ebd07074ac987e12354` |
 | 预演版本 | `0.1.0-m1.local` |
-| 清单 | 849 字节，1 个包 `vpshub`，2 个资产，`policy: "semver"`，`upgrade: true`，`sequence: 1797486030` |
-| 清单 SHA-256 | `949bab8f709b0a23a88db672f45f3472dea25b204eb3b90ca45ced17e27e95c2` |
-| 签名文件 | 89 字节（64 字节签名 Base64 + LF），SHA-256 `d9204c277311d8a3fd86e5040342aafa43250bd41e894a8cdf2288606427d527` |
-| Node 签名前检查 | `[preflight] signing key format OK; matches pinned Ed25519 public key (fingerprint e3eb32ebdc14b953)` |
+| 清单 | 849 字节，1 个包 `vpshub`，2 个资产，`policy: "semver"`，`upgrade: true`，`sequence: 1797486869` |
+| 清单 SHA-256 | `7d64723ccf2040090da973bcfa875c15f49289b55c3545f79315523edadc3a59` |
+| 签名文件 | 89 字节（64 字节签名 Base64 + LF），SHA-256 `da7c15b3442882390650fc7f1103808c62a38eedc11aaafe210a9725cefecea9` |
+| Node 签名前检查 | `[preflight] signing key format OK; matches pinned Ed25519 public key (fingerprint c0f641fea4698e12)` |
 | 验签 | `[verify] Ed25519 signature OK`；整包校验同时确认 2 个资产的 SHA-256 与大小完全一致 |
 
 本地 `dist/` 中只用于本次验证的 5 个文件：`deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`vpshub-0.1.0-m1.local-linux-amd64`、`vpshub-0.1.0-m1.local-linux-arm64`。它们不是已发布产物，也没有上传到 GitHub 或 Alwaysdata。
+
+### 未上线前密钥轮换记录（2026-12-17）
+
+- 第一把密钥的公钥指纹为 `e3eb32ebdc14b953`。项目所有者误在离线备份和配置 Secrets 之前删除了它的临时私钥文件；该私钥无法恢复，旧密钥作废，**从未配置任何 GitHub Secrets、从未签名发布任何线上文件**。远端 GitHub Actions 运行数仍为 0、`main` 仍不存在。
+- 按“未上线前密钥轮换”处理：在另一个受当前 Windows 用户 ACL 保护的新临时目录生成全新 Ed25519 密钥对，替换仓库唯一公钥源；Go `keys` 测试和 Node 签名测试都新增/更新了对当前指纹 `c0f641fea4698e12` 的固定校验，防止误用旧公钥。轮换记录与当前公开指纹入库，私钥及文件路径不入库。
+- 替换公钥后，先用旧的本地 `dist/` 清单/签名验证，得到 `OLD_ARTIFACT_VERIFY_EXIT=1` 和 `Ed25519 signature does not match manifest and pinned key`，确认旧本地签名被新信任根拒绝；随后重新构建嵌入新公钥的双架构二进制，重新生成清单、签名、校验和并全部验证通过。上表是轮换后的新数据。
+- 新私钥仍在受保护的临时文件中，**尚未离线备份、尚未填入 GitHub Secrets，也尚未删除**。旧的本地 Windows 冒烟二进制已用新公钥重建；其体积不变，重新实测 Windows 工作集为 9.06 MiB（见下节）。
 
 ## 4. 双架构构建与资源实测
 
@@ -78,13 +85,13 @@
 
 | 指标 | 实测 |
 | --- | ---: |
-| 工作集（Working Set，本机“常驻内存”口径） | **9.21 MiB**（按进程计数器换算并保留两位小数） |
-| 峰值工作集 | 9.22 MiB |
-| 私有提交（Private Memory，不能当作 RSS） | 46.26 MiB |
+| 工作集（Working Set，本机“常驻内存”口径） | **9.06 MiB**（新公钥重建后的实测，按进程计数器换算并保留两位小数） |
+| 峰值工作集 | 9.06 MiB |
+| 私有提交（Private Memory，不能当作 RSS） | 46.08 MiB |
 | 线程数 | 9 |
-| 句柄数 | 134 |
+| 句柄数 | 126 |
 
-对照目标：一期后端空载常驻 RSS **≤ 80 MiB**。本机工作集 9.21 MiB 明显低于目标；但 Windows 工作集不等同于 Linux RSS，且未在 1C1G Linux 目标机/CI 上实测，**不把 Windows 数据冒充目标机最终验收值**。工作流已在 Ubuntu 上编译并快速验证 amd64；后续首次 Actions 运行或目标机验收应补记 Linux `/proc/<pid>/status` 的 `VmRSS`，如超过 80 MiB 必须查明原因，不能放宽目标。
+对照目标：一期后端空载常驻 RSS **≤ 80 MiB**。本机工作集 9.06 MiB 明显低于目标；但 Windows 工作集不等同于 Linux RSS，且未在 1C1G Linux 目标机/CI 上实测，**不把 Windows 数据冒充目标机最终验收值**。工作流已在 Ubuntu 上编译并快速验证 amd64；后续首次 Actions 运行或目标机验收应补记 Linux `/proc/<pid>/status` 的 `VmRSS`，如超过 80 MiB 必须查明原因，不能放宽目标。
 
 ## 5. 实际运行骨架的证据
 
@@ -134,7 +141,7 @@ HTTPS_LOG: level=INFO msg="VPS Hub listening" addr=127.0.0.1:18444 tls=true
 | GitHub Release 兜底有真实产物 | **未执行** | 同上；工作流推送 `main` 会触发发布，因此不能在用户确认前擅自触发 |
 | Alwaysdata 实际 FTPS 上传、HTTPS 回读 | **未执行，等待用户配置/确认** | 用户提供仓库 Secrets（不发给对话）；确认旧项目写入已停用；真实 FTPS 服务器兼容性待首次运行验证 |
 | 从 Alwaysdata 独立下载并验签/核对哈希 | **未执行** | 依赖上一条；脚本与工作流独立作业已就绪并通过本地回环测试 |
-| Linux 目标机/CI 的最终 RSS | **未实测** | Windows 基线 9.21 MiB 已记录；待 Linux CI 或目标机补充 |
+| Linux 目标机/CI 的最终 RSS | **未实测** | Windows 工作集基线 9.06 MiB 已记录；待 Linux CI 或目标机补充 |
 
 **当前唯一阻塞是真实上线前的用户操作与确认，不是本地代码：**
 
