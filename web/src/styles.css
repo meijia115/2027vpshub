@@ -1,0 +1,353 @@
+:root {
+  color: #1d2c2a;
+  background: #f4f1e8;
+  font-family:
+    Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui,
+    -apple-system, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --ink: #1d2c2a;
+  --muted: #64716d;
+  --paper: #f4f1e8;
+  --surface: #fffdf8;
+  --pine: #124e45;
+  --pine-deep: #0b3832;
+  --mint: #dcece5;
+  --amber: #d59340;
+  --line: rgba(18, 78, 69, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+  background: var(--paper);
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+a {
+  color: inherit;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+.page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 86% 18%, rgba(228, 168, 88, 0.24), transparent 25rem),
+    radial-gradient(circle at 6% 94%, rgba(18, 78, 69, 0.16), transparent 29rem),
+    linear-gradient(155deg, #faf7ef 0%, #f1eee4 58%, #e7ede7 100%);
+}
+
+.page::before,
+.page::after {
+  position: absolute;
+  z-index: 0;
+  border: 1px solid rgba(18, 78, 69, 0.1);
+  border-radius: 50%;
+  content: "";
+  pointer-events: none;
+}
+
+.page::before {
+  top: -11rem;
+  right: -9rem;
+  width: 32rem;
+  height: 32rem;
+}
+
+.page::after {
+  bottom: -18rem;
+  left: -15rem;
+  width: 38rem;
+  height: 38rem;
+}
+
+.topbar,
+.main,
+.footer {
+  position: relative;
+  z-index: 1;
+  width: min(100% - 3rem, 70rem);
+  margin-inline: auto;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 5.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: inline-flex;
+  gap: 0.75rem;
+  align-items: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.brand-mark {
+  display: grid;
+  width: 2.35rem;
+  height: 2.35rem;
+  color: #f4f1e8;
+  background: var(--pine);
+  border-radius: 0.72rem;
+  place-items: center;
+  box-shadow: 0 0.4rem 1rem rgba(18, 78, 69, 0.2);
+}
+
+.brand-mark svg {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.brand-name {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.38rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.topbar-note {
+  color: var(--muted);
+  font-size: 0.86rem;
+  letter-spacing: 0.1em;
+}
+
+.main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.05fr) minmax(20rem, 0.95fr);
+  gap: clamp(2rem, 6vw, 6rem);
+  align-items: center;
+  padding-block: clamp(3.5rem, 9vw, 7.5rem);
+}
+
+.hero {
+  animation: rise-in 0.55s ease-out both;
+}
+
+.status-tag.el-tag {
+  height: 2.15rem;
+  padding-inline: 0.95rem;
+  border-color: rgba(18, 78, 69, 0.2);
+  border-radius: 999px;
+  color: var(--pine-deep);
+  background: rgba(220, 236, 229, 0.72);
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+
+.tag-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-right: 0.35rem;
+  background: #2e8b6e;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.22rem rgba(46, 139, 110, 0.12);
+}
+
+.hero h1 {
+  margin: 1.65rem 0 1.15rem;
+  color: var(--pine-deep);
+  font-family: Georgia, "Songti SC", "STSong", "Times New Roman", serif;
+  font-size: clamp(2.65rem, 5.3vw, 4.9rem);
+  font-weight: 600;
+  line-height: 1.13;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.lead {
+  max-width: 27em;
+  margin: 0;
+  color: #4f615b;
+  font-size: clamp(1.02rem, 1.5vw, 1.18rem);
+  line-height: 1.85;
+}
+
+.status-card.el-card {
+  border: 1px solid rgba(18, 78, 69, 0.12);
+  border-radius: 1.4rem;
+  background: rgba(255, 253, 248, 0.86);
+  box-shadow:
+    0 1.8rem 4rem -1.8rem rgba(17, 58, 51, 0.26),
+    0 0.25rem 0.85rem rgba(17, 58, 51, 0.04);
+  backdrop-filter: blur(0.8rem);
+  animation: rise-in 0.55s 0.12s ease-out both;
+}
+
+.status-card.el-card .el-card__body {
+  padding: clamp(1.5rem, 3.2vw, 2.25rem);
+}
+
+.card-heading {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.card-eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--amber);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.card-heading h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.normal-pill {
+  display: inline-flex;
+  flex: none;
+  gap: 0.45rem;
+  align-items: center;
+  margin-top: 0.1rem;
+  padding: 0.38rem 0.7rem;
+  color: var(--pine);
+  border: 1px solid rgba(18, 78, 69, 0.13);
+  border-radius: 0.65rem;
+  background: rgba(220, 236, 229, 0.45);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.normal-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  background: #2e8b6e;
+  border-radius: 50%;
+}
+
+.card-description {
+  margin: 1.15rem 0 1.5rem;
+  color: var(--muted);
+  font-size: 0.94rem;
+  line-height: 1.8;
+}
+
+.notice.el-alert {
+  align-items: flex-start;
+  padding: 1rem 1.05rem;
+  border: 1px solid rgba(18, 78, 69, 0.09);
+  border-radius: 0.85rem;
+  background: #eef4ef;
+}
+
+.notice .el-alert__title {
+  color: #294e45;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.55;
+}
+
+.notice .el-alert__description {
+  margin-top: 0.3rem;
+  color: #5b6d66;
+  font-size: 0.85rem;
+  line-height: 1.75;
+}
+
+.footer {
+  padding-block: 1.45rem 1.7rem;
+  color: #7a8781;
+  border-top: 1px solid var(--line);
+  font-size: 0.79rem;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.9rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 860px) {
+  .main {
+    grid-template-columns: 1fr;
+    gap: 2.4rem;
+    align-content: center;
+    padding-block: 3rem;
+  }
+
+  .hero {
+    max-width: 36rem;
+  }
+
+  .status-card {
+    max-width: 36rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar,
+  .main,
+  .footer {
+    width: min(100% - 2rem, 70rem);
+  }
+
+  .topbar {
+    min-height: 4.75rem;
+  }
+
+  .topbar-note {
+    display: none;
+  }
+
+  .hero h1 {
+    font-size: clamp(2.25rem, 12vw, 3.25rem);
+  }
+
+  .card-heading {
+    flex-direction: column;
+    gap: 0.8rem;
+  }
+
+  .normal-pill {
+    margin-top: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero,
+  .status-card {
+    animation: none;
+  }
+}

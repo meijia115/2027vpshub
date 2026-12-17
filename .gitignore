@@ -1,0 +1,31 @@
+# Local build output and tool state
+/dist/
+/.work/
+/web/dist/
+/web/node_modules/
+/.tools/
+*.part
+*.tmp-*
+*.log
+coverage/
+__pycache__/
+*.pyc
+
+# Local environment and secrets — never commit these
+.env
+.env.*
+!.env.example
+*.key
+*private*.pem
+*.b64
+*.pfx
+*.p12
+.secrets/
+secrets/
+*.secret
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

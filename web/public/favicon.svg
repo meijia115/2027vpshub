@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="VPS Hub">
+  <rect width="64" height="64" rx="16" fill="#124e45"/>
+  <path d="M17 19l15 29 15-29h-8l-7 15-7-15z" fill="#f4f1e8"/>
+  <circle cx="46" cy="19" r="4" fill="#e4a853"/>
+</svg>

@@ -1,0 +1,6 @@
+# Keep source, scripts, keys, and workflow files LF on every developer OS.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
