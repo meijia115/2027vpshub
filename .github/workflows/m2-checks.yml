@@ -1,0 +1,186 @@
+name: M2 review checks (read-only)
+
+on:
+  push:
+    branches: [m2-auth-foundation]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# This workflow is a review gate only. It never reads release secrets and has no
+# step that can publish to GitHub Releases or Alwaysdata.
+permissions:
+  contents: read
+
+concurrency:
+  group: m2-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Frontend, Go, M1 regressions and Linux RSS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check and build frontend
+        working-directory: web
+        run: pnpm build
+
+      - name: Check Go formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l cmd internal keys web/embed.go)"
+          if [[ -n "$unformatted" ]]; then
+            echo "::error::Go files need gofmt: ${unformatted}"
+            exit 1
+          fi
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go unit and HTTP integration tests
+        run: go test -count=1 ./...
+
+      - name: Go race detector tests
+        run: go test -race -count=1 ./...
+
+      - name: M1 Python offline tests
+        run: |
+          set -euo pipefail
+          python3 -m compileall -q scripts
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+      - name: M1 Node offline tests
+        run: node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
+
+      - name: Build stripped static Linux binary for smoke and RSS check
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
+            -ldflags="-s -w -X github.com/meijia115/2027vpshub/internal/buildinfo.Version=0.2.0-m2.ci -X github.com/meijia115/2027vpshub/internal/buildinfo.Commit=${GITHUB_SHA} -X github.com/meijia115/2027vpshub/internal/buildinfo.BuiltAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -o dist/vpshub-m2-ci-linux-amd64 ./cmd/vpshub
+          file dist/vpshub-m2-ci-linux-amd64
+          file dist/vpshub-m2-ci-linux-amd64 | grep -q 'statically linked'
+          stat -c 'M2_REVIEW_LINUX_AMD64_BINARY_BYTES=%s' dist/vpshub-m2-ci-linux-amd64
+
+      - name: Initialize fresh M2 state, smoke-test HTTP, and enforce 80 MiB RSS gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="dist/vpshub-m2-ci-linux-amd64"
+          "${output}" --version
+          smoke_root="$(mktemp -d)"
+          smoke_data="${smoke_root}/panel-data"
+          log_file="${smoke_root}/panel.log"
+          server_pid=""
+          cleanup() {
+            if [[ -n "${server_pid}" ]] && kill -0 "${server_pid}" 2>/dev/null; then
+              kill -TERM "${server_pid}" 2>/dev/null || true
+              wait "${server_pid}" 2>/dev/null || true
+            fi
+            rm -rf "${smoke_root}"
+          }
+          trap cleanup EXIT
+          smoke_password="$(openssl rand -hex 16)-Aa1!-$(openssl rand -hex 8)"
+          printf '%s\n' "${smoke_password}" | "${output}" init --password-stdin \
+            --data-dir "${smoke_data}" --username admin --entry-path m2-ci-smoke-entry \
+            --idle-timeout 5m --absolute-timeout 1h --lockout-duration 30s >/dev/null
+          unset smoke_password
+          "${output}" serve --data-dir "${smoke_data}" --listen 127.0.0.1:18443 >/dev/null 2>"${log_file}" &
+          server_pid=$!
+          ready=0
+          for _ in $(seq 1 50); do
+            if curl --fail --silent --show-error --max-time 2 http://127.0.0.1:18443/healthz >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "${server_pid}" 2>/dev/null; then
+              cat "${log_file}"
+              echo "::error::Panel process exited before becoming ready"
+              exit 1
+            fi
+            sleep 0.2
+          done
+          if [[ "${ready}" -ne 1 ]]; then
+            cat "${log_file}"
+            echo "::error::Panel health endpoint did not become ready"
+            exit 1
+          fi
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 http://127.0.0.1:18443/)" = "404"
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18443/m2-ci-smoke-entry/ | grep -q '/assets/'
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18443/m2-ci-smoke-entry/api/auth/context | grep -q 'csrf_token'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 http://127.0.0.1:18443/m2-ci-smoke-entry/api/session)" = "401"
+          sleep 2
+          grep -E '^(VmRSS|VmHWM):' "/proc/${server_pid}/status" | tee "${smoke_root}/linux-rss.txt"
+          rss_kib="$(awk '/^VmRSS:/ {print $2}' "/proc/${server_pid}/status")"
+          hwm_kib="$(awk '/^VmHWM:/ {print $2}' "/proc/${server_pid}/status")"
+          if [[ ! "${rss_kib}" =~ ^[0-9]+$ || ! "${hwm_kib}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not parse Linux RSS from /proc"
+            exit 1
+          fi
+          rss_mib="$(awk -v kib="${rss_kib}" 'BEGIN { printf "%.2f", kib / 1024 }')"
+          echo "M2_REVIEW_IDLE_RSS_KIB=${rss_kib}"
+          echo "M2_REVIEW_IDLE_RSS_MIB=${rss_mib}"
+          echo "M2_REVIEW_PEAK_RSS_KIB=${hwm_kib}"
+          {
+            echo "### VPS Hub M2 review Linux amd64 idle memory"
+            echo ""
+            echo "- VmRSS: ${rss_kib} KiB (${rss_mib} MiB)"
+            echo "- VmHWM (peak): ${hwm_kib} KiB"
+            echo "- M2 limit: at most 81920 KiB (80 MiB)"
+            echo "- Fresh state initialized, login UI/context served anonymously, protected session returned 401, root returned 404"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if (( rss_kib > 81920 )); then
+            echo "::error::Idle RSS ${rss_kib} KiB exceeds the 80 MiB M2 limit"
+            exit 1
+          fi
+          kill -TERM "${server_pid}"
+          wait "${server_pid}"
+          server_pid=""
+          trap - EXIT
+          rm -rf "${smoke_root}"
+          echo "M2_REVIEW_GRACEFUL_STOP=passed"
+
+      - name: Upload M2 review binary (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpshub-m2-review-linux-amd64
+          path: dist/vpshub-m2-ci-linux-amd64
+          if-no-files-found: error
+          retention-days: 3

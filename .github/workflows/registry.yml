@@ -196,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
+          version="0.2.0-m2.${GITHUB_RUN_NUMBER}"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           output="dist/vpshub-${version}-linux-${GOARCH}"
           mkdir -p dist
@@ -214,20 +214,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
+          version="0.2.0-m2.${GITHUB_RUN_NUMBER}"
           output="dist/vpshub-${version}-linux-amd64"
           "${output}" --version
           log_file="$(mktemp)"
-          "${output}" --listen 127.0.0.1:18443 >/dev/null 2>"${log_file}" &
-          server_pid=$!
+          smoke_root="$(mktemp -d)"
+          smoke_data="${smoke_root}/panel-data"
+          server_pid=""
           cleanup() {
-            if kill -0 "${server_pid}" 2>/dev/null; then
+            if [[ -n "${server_pid}" ]] && kill -0 "${server_pid}" 2>/dev/null; then
               kill -TERM "${server_pid}" 2>/dev/null || true
               wait "${server_pid}" 2>/dev/null || true
             fi
             rm -f "${log_file}"
+            rm -rf "${smoke_root}"
           }
           trap cleanup EXIT
+          smoke_password="$(openssl rand -hex 16)-Aa1!-$(openssl rand -hex 8)"
+          printf '%s\n' "${smoke_password}" | "${output}" init --password-stdin \
+            --data-dir "${smoke_data}" --username admin --entry-path m2-ci-smoke-entry \
+            --idle-timeout 5m --absolute-timeout 1h --lockout-duration 30s >/dev/null
+          unset smoke_password
+          "${output}" serve --data-dir "${smoke_data}" --listen 127.0.0.1:18443 >/dev/null 2>"${log_file}" &
+          server_pid=$!
           ready=0
           for _ in $(seq 1 50); do
             if curl --fail --silent --show-error --max-time 2 http://127.0.0.1:18443/healthz >/dev/null 2>&1; then
@@ -246,7 +255,7 @@ jobs:
             echo "::error::Panel health endpoint did not become ready"
             exit 1
           fi
-          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18443/ >/dev/null
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18443/m2-ci-smoke-entry/ >/dev/null
           sleep 2
           grep -E '^(VmRSS|VmHWM):' "/proc/${server_pid}/status" | tee linux-rss.txt
           rss_kib="$(awk '/^VmRSS:/ {print $2}' "/proc/${server_pid}/status")"
@@ -264,16 +273,18 @@ jobs:
             echo ""
             echo "- VmRSS: ${rss_kib} KiB (${rss_mib} MiB)"
             echo "- VmHWM (peak): ${hwm_kib} KiB"
-            echo "- M1 target: at most 81920 KiB (80 MiB)"
+            echo "- M2 target: at most 81920 KiB (80 MiB)"
           } >> "${GITHUB_STEP_SUMMARY}"
           if (( rss_kib > 81920 )); then
-            echo "::error::Idle RSS ${rss_kib} KiB exceeds the 80 MiB M1 target"
+            echo "::error::Idle RSS ${rss_kib} KiB exceeds the 80 MiB M2 target"
             exit 1
           fi
           kill -TERM "${server_pid}"
           wait "${server_pid}"
+          server_pid=""
           trap - EXIT
           rm -f "${log_file}"
+          rm -rf "${smoke_root}"
           echo "LINUX_AMD64_GRACEFUL_STOP=passed"
 
       - name: Upload panel binary
@@ -318,7 +329,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
+          version="0.2.0-m2.${GITHUB_RUN_NUMBER}"
           python3 scripts/plan_panel.py --dist dist --version "${version}" \
             --snapshot-tag "${SNAPSHOT_TAG}" --out .work/plan.json
 
