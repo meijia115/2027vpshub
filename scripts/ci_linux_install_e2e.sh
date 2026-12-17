@@ -17,6 +17,11 @@ cleanup() {
     rm -rf -- "${TMP}"
 }
 trap cleanup EXIT
+on_error() {
+    local rc="$1" line="$2"
+    printf '::error title=M3 Ubuntu E2E shell error::command exited %s at script line %s (see job log for the command and output).\n' "${rc}" "${line}" >&2
+}
+trap 'on_error "$?" "$LINENO"' ERR
 
 step() {
     printf '== %s ==\n' "$*"
@@ -24,6 +29,7 @@ step() {
 
 fail() {
     printf 'M3_LINUX_E2E_FAILED: %s\n' "$*" >&2
+    printf '::error title=M3 Ubuntu E2E failed::%s\n' "$*" >&2
     exit 1
 }
 
