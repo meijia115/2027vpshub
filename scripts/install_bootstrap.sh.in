@@ -11,6 +11,8 @@ set -Eeuo pipefail
 umask 077
 
 readonly VPSHUB_VERSION='@@VERSION@@'
+readonly XRAY_VERSION='@@XRAY_VERSION@@'
+readonly CADDY_VERSION='@@CADDY_VERSION@@'
 readonly PRIMARY_BASE='@@PRIMARY_BASE_URL@@'
 readonly FALLBACK_BASE='@@FALLBACK_BASE_URL@@'
 readonly PANEL_AMD64_FILE='@@PANEL_AMD64_FILE@@'
@@ -25,6 +27,18 @@ readonly INSTALLER_AMD64_SIZE='@@INSTALLER_AMD64_SIZE@@'
 readonly INSTALLER_ARM64_FILE='@@INSTALLER_ARM64_FILE@@'
 readonly INSTALLER_ARM64_SHA256='@@INSTALLER_ARM64_SHA256@@'
 readonly INSTALLER_ARM64_SIZE='@@INSTALLER_ARM64_SIZE@@'
+readonly XRAY_AMD64_FILE='@@XRAY_AMD64_FILE@@'
+readonly XRAY_AMD64_SHA256='@@XRAY_AMD64_SHA256@@'
+readonly XRAY_AMD64_SIZE='@@XRAY_AMD64_SIZE@@'
+readonly XRAY_ARM64_FILE='@@XRAY_ARM64_FILE@@'
+readonly XRAY_ARM64_SHA256='@@XRAY_ARM64_SHA256@@'
+readonly XRAY_ARM64_SIZE='@@XRAY_ARM64_SIZE@@'
+readonly CADDY_AMD64_FILE='@@CADDY_AMD64_FILE@@'
+readonly CADDY_AMD64_SHA256='@@CADDY_AMD64_SHA256@@'
+readonly CADDY_AMD64_SIZE='@@CADDY_AMD64_SIZE@@'
+readonly CADDY_ARM64_FILE='@@CADDY_ARM64_FILE@@'
+readonly CADDY_ARM64_SHA256='@@CADDY_ARM64_SHA256@@'
+readonly CADDY_ARM64_SIZE='@@CADDY_ARM64_SIZE@@'
 
 read -r -d '' VPSHUB_PUBLIC_KEY_PEM <<'VPSHUB_PUBLIC_KEY_EOF' || true
 @@PUBLIC_KEY_PEM@@
@@ -69,6 +83,12 @@ case "$(uname -m)" in
         INSTALLER_FILE="${INSTALLER_AMD64_FILE}"
         INSTALLER_SHA256="${INSTALLER_AMD64_SHA256}"
         INSTALLER_SIZE="${INSTALLER_AMD64_SIZE}"
+        XRAY_FILE="${XRAY_AMD64_FILE}"
+        XRAY_SHA256="${XRAY_AMD64_SHA256}"
+        XRAY_SIZE="${XRAY_AMD64_SIZE}"
+        CADDY_FILE="${CADDY_AMD64_FILE}"
+        CADDY_SHA256="${CADDY_AMD64_SHA256}"
+        CADDY_SIZE="${CADDY_AMD64_SIZE}"
         ;;
     aarch64|arm64)
         ARCH='arm64'
@@ -78,6 +98,12 @@ case "$(uname -m)" in
         INSTALLER_FILE="${INSTALLER_ARM64_FILE}"
         INSTALLER_SHA256="${INSTALLER_ARM64_SHA256}"
         INSTALLER_SIZE="${INSTALLER_ARM64_SIZE}"
+        XRAY_FILE="${XRAY_ARM64_FILE}"
+        XRAY_SHA256="${XRAY_ARM64_SHA256}"
+        XRAY_SIZE="${XRAY_ARM64_SIZE}"
+        CADDY_FILE="${CADDY_ARM64_FILE}"
+        CADDY_SHA256="${CADDY_ARM64_SHA256}"
+        CADDY_SIZE="${CADDY_ARM64_SIZE}"
         ;;
     *)
         die "不支持的 CPU 架构 $(uname -m)；仅支持 amd64（x86_64）与 arm64（aarch64）。"
@@ -152,7 +178,9 @@ verify_manifest_declarations() {
     # signature-verified manifest. No value from the manifest is evaluated.
     for spec in \
         "面板程序|${PANEL_FILE}|${PANEL_SHA256}|${PANEL_SIZE}" \
-        "安装程序|${INSTALLER_FILE}|${INSTALLER_SHA256}|${INSTALLER_SIZE}"; do
+        "安装程序|${INSTALLER_FILE}|${INSTALLER_SHA256}|${INSTALLER_SIZE}" \
+        "Xray 归档|${XRAY_FILE}|${XRAY_SHA256}|${XRAY_SIZE}" \
+        "Caddy 归档|${CADDY_FILE}|${CADDY_SHA256}|${CADDY_SIZE}"; do
         IFS='|' read -r label file sha size <<< "${spec}"
         expected="\"filename\": \"${file}\", \"sha256\": \"${sha}\", \"size\": ${size}"
         case "${flat}" in
@@ -206,6 +234,8 @@ download_assets() {
     local base="$1" dir="$2"
     fetch_url "${dir}/${INSTALLER_FILE}" "${base}${INSTALLER_FILE}" || return 1
     fetch_url "${dir}/${PANEL_FILE}" "${base}${PANEL_FILE}" || return 1
+    fetch_url "${dir}/${XRAY_FILE}" "${base}${XRAY_FILE}" || return 1
+    fetch_url "${dir}/${CADDY_FILE}" "${base}${CADDY_FILE}" || return 1
     return 0
 }
 
@@ -220,6 +250,8 @@ acquire_verified_release() {
     download_assets "${base}" "${dir}" || return 10
     verify_asset "${dir}/${INSTALLER_FILE}" "${INSTALLER_SHA256}" "${INSTALLER_SIZE}" '安装程序' || return 20
     verify_asset "${dir}/${PANEL_FILE}" "${PANEL_SHA256}" "${PANEL_SIZE}" '面板程序' || return 20
+    verify_asset "${dir}/${XRAY_FILE}" "${XRAY_SHA256}" "${XRAY_SIZE}" 'Xray 归档' || return 20
+    verify_asset "${dir}/${CADDY_FILE}" "${CADDY_SHA256}" "${CADDY_SIZE}" 'Caddy 归档' || return 20
     chmod 0700 "${dir}/${INSTALLER_FILE}" "${dir}/${PANEL_FILE}" || {
         security_fail '无法把已验签文件设置为仅 root 可执行'
         return 20
@@ -287,7 +319,17 @@ RC=0
 "${ACTIVE_DIR}/${INSTALLER_FILE}" install \
     --binary "${ACTIVE_DIR}/${PANEL_FILE}" \
     --binary-sha256 "${PANEL_SHA256}" \
-    --version "${VPSHUB_VERSION}" || RC=$?
+    --version "${VPSHUB_VERSION}" \
+    --xray-archive "${ACTIVE_DIR}/${XRAY_FILE}" \
+    --xray-filename "${XRAY_FILE}" \
+    --xray-sha256 "${XRAY_SHA256}" \
+    --xray-size "${XRAY_SIZE}" \
+    --xray-version "${XRAY_VERSION}" \
+    --caddy-archive "${ACTIVE_DIR}/${CADDY_FILE}" \
+    --caddy-filename "${CADDY_FILE}" \
+    --caddy-sha256 "${CADDY_SHA256}" \
+    --caddy-size "${CADDY_SIZE}" \
+    --caddy-version "${CADDY_VERSION}" || RC=$?
 if (( RC != 0 )); then
     say "安装程序失败（退出码 ${RC}）。安装程序会回滚它本次创建的内容；引导脚本现在清理临时下载文件。"
     exit "${RC}"

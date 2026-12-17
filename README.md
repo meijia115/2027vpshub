@@ -8,6 +8,25 @@ VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控�
 >
 > 历史：M3 安装器 v1 已上线（`0.3.0-m3.4`，发布运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139)），见 [ADR-0004](docs/adr/0004-m3-signed-installer.md)、[M3 验证与上线验收报告](docs/M3_TEST_REPORT.md)；M2 已发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`，见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md)。M2 设计与资源证据：[ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)；Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁。
 
+## M5 候选：一键安装器 v2（待评审，未合并、未发布）
+
+审查分支 `m5-installer-v2` 在已验收的 M4 `main`（`54d3486`）上扩展安装链，候选发布版本前缀为 `0.5.0-m5.<run_number>`。**正式线上仍是 M4，尚未发布 M5；本轮不改面板前端/API、签名信任根、强制上传回读或 80 MiB 面板 RSS 门禁。** 设计取舍与证据见 [ADR-0007](docs/adr/0007-m5-installer-runtime.md)、[M5 评审报告](docs/M5_REVIEW_REPORT.md)。
+
+- 引导脚本先验证同一份受签清单的原始字节，再按当前架构核对并下载面板、安装程序、`xray-<tag>-linux-<arch>.zip` 与 `caddy-<tag>-linux-<arch>.tar.gz`；文件名/大小/SHA-256 全部来自清单，不写死版本。主源仍是 Alwaysdata；网络失败只有明确同意才试 GitHub，任何验签/大小/哈希不符立即中止且不切源。
+- 安装程序独立复核两个归档的实际文件名、字节数和 SHA-256，再由 Go 标准库在私有暂存目录安全解包。Xray 只接受 `xray`、`geoip.dat`、`geosite.dat`、`LICENSE`（可忽略 `README.md`），Caddy 只接受 `caddy`、`LICENSE`（可忽略 `README.md`）；拒绝路径穿越、绝对路径、链接、设备/特殊文件、重复项、越界大小、压缩炸弹、意外可执行文件和脚本。随后核对官方二进制的版本，通过后才原子落位；不执行归档内脚本，不改写官方二进制。
+
+| 项 | 固定布局 |
+| --- | --- |
+| Xray | `/opt/vpshub/xray/{xray,geoip.dat,geosite.dat,LICENSE}`，目录 `0755 root:root`，二进制 `0755 root:root`，数据/许可证 `0644 root:root`；配置 `/etc/vpshub/xray/placeholder.json` `0640 root:xray`，目录 `0750 root:xray` |
+| Caddy | `/opt/vpshub/caddy/{caddy,LICENSE}`，目录 `0755 root:root`，二进制 `0755 root:root`，许可证 `0644 root:root`；配置 `/etc/vpshub/caddy/placeholder.json` `0640 root:caddy`，目录 `0750 root:caddy` |
+| 服务 | 专用无登录用户/组 `xray`、`caddy`，独立 `/etc/systemd/system/xray.service`、`caddy.service`；失败时回滚本次新增文件、目录、用户/组、单元、启用和服务状态，清理异常如实报告 |
+
+Xray 使用官方 v26.11.9 支持的 `tunnel`（旧称 dokodemo-door）最小占位入站：只绑定 `0.0.0.0:443` 的固定 TCP 接收端，唯一出口是 `blackhole`，无客户端认证字段、无路由/API/DNS、不能把连接转发到任意目标；探测 HTTP/SOCKS 代理均失败。Caddy 使用空路由的本机回环 HTTP 服务，仅 `127.0.0.1:8443`，显式设置 `automatic_https.disable=true` 并关闭 admin API，不定义站点、反代、证书或 TLS app，不产生 ACME/证书申请。**两者都不生成、不写入、不显示任何代理节点凭证、分享链接或二维码，也不宣称节点可用。**
+
+服务均为 `active`、`enabled`、开机自启、`Restart=on-failure` 且有启动频率上限、只读根文件系统、空可写路径、最小能力集、OOM/内存/任务数/日志限制。Xray 仅额外拥有绑定 1024 以下端口所需的 `CAP_NET_BIND_SERVICE`；Caddy 绑定的 8443 无需任何 capability。安装器实际验收面板高位端口、Xray TCP 443 与 Caddy `127.0.0.1:8443` 由各自真实进程持有；安装器不监听 80、不改防火墙，只提示放行面板端口和 TCP 443。成功卡片保留 M3 面板访问信息，并如实显示软件已运行、占端口和“尚未配置任何代理节点”。
+
+按老板最新“省时不返工”口径，已验收的 M1–M4 与旧测试结论直接沿用，不重做旧验收；只集中验证新增的 Xray/Caddy 安装运行及直接受影响的共享路径，未重复运行无关前端、2FA 或多环境验收。候选的本地定向测试、官方二进制实测/清理结果记录在 M5 评审报告与进度卡中。
+
 ## M3 一键安装（已上线，M3 版本 `0.3.0-m3.4`）
 
 目标：在一台干净的 Debian 12+ 或 Ubuntu 24.04+（amd64/arm64）VPS 上，只安装 VPS Hub 面板本体、自签 HTTPS 证书与 systemd 服务。Xray、Caddy、acme.sh、系统防火墙管理、升级/重装/卸载向导均**不在 M3 范围**；不会监听 80/443/8443。
@@ -153,6 +172,7 @@ python3 scripts/collect_upstream.py --out .work/upstream-dist \
 | `docs/adr/0003-m2-auth-security-foundation.md`、`docs/M2_TEST_REPORT.md` | M2 设计决定、依赖与资源/测试/验收报告 |
 | `docs/adr/0004-m3-signed-installer.md`、`docs/M3_TEST_REPORT.md` | M3 自签安装、信任边界、权限/回滚设计与真机/正式上线验收证据 |
 | `docs/adr/0005-m4-base-package-supply-chain.md`、`docs/M4_REVIEW_REPORT.md` | M4 Xray/Caddy 官方源采集、摘要/升级策略、4 包签名清单设计与上线验收证据 |
+| `docs/adr/0007-m5-installer-runtime.md`、`docs/M5_REVIEW_REPORT.md` | M5 候选：Xray/Caddy 受签安装、安全解包、最小惰性运行、权限/回滚与真机验证证据（待评审，未合并、未发布） |
 | `.github/workflows/registry.yml` | 唯一发布工作流（只在 `main` 触发）：M4 构建面板/安装程序、渲染 `install.sh`、采集 Xray/Caddy 官方最新正式版并合并为统一 4 包签名清单，强制上传 Alwaysdata/回读/独立验签；审查分支与纯文档推送不会运行它 |
 | `.github/workflows/m2-checks.yml` | 只读审查 CI（文件名沿用）：前端类型检查/构建、gofmt/vet/测试/race、Python/Node 离线回归、Linux 静态二进制与 80 MiB RSS 门禁、临时 Ubuntu 真实安装/systemd/HTTPS/登录 2FA 作业，以及在 M4 审查分支/手动审查时运行的真实上游 dry-run（只读、无发布）；不读取仓库 Secrets |
 | `scripts/` | M1/M2 签名、清单、校验和、发布与独立验签；M3 引导模板/渲染；M4 `collect_upstream.py` 官方源采集与 `combine_plans.py` 计划合并、离线测试和只读 CI 辅助脚本。目标机运行时不依赖 Go/Node/Python |

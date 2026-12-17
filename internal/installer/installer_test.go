@@ -1,7 +1,10 @@
 package installer
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -26,7 +29,11 @@ import (
 	"github.com/meijia115/2027vpshub/internal/auth"
 )
 
-const testReleaseVersion = "0.3.0-m3.7"
+const (
+	testReleaseVersion = "0.5.0-m5.7"
+	testXrayVersion    = "v26.11.9"
+	testCaddyVersion   = "v2.11.9"
+)
 
 type recordedCall struct {
 	name  string
@@ -56,6 +63,9 @@ type fakeHost struct {
 	alwaysFailHealth    bool
 	healthCalls         int
 	healthPEM           []byte
+	checkedPort         int
+	listeners           map[string][]SocketListener
+	listenerErrors      map[string]error
 	publicIP            string
 	publicIPErr         error
 	localIPs            []string
@@ -67,6 +77,18 @@ type fakeHost struct {
 	partialInit         bool
 	leaveGroupOnUserdel bool
 	calls               []recordedCall
+	xrayArchivePath     string
+	xrayFilename        string
+	xraySHA256          string
+	xraySize            int64
+	xrayVersion         string
+	xrayVersionOutput   string
+	caddyArchivePath    string
+	caddyFilename       string
+	caddySHA256         string
+	caddySize           int64
+	caddyVersion        string
+	caddyVersionOutput  string
 }
 
 type fakeOps struct{ h *fakeHost }
@@ -118,13 +140,35 @@ func (o *fakeOps) Chown(path string, uid int, gid int) error {
 	return nil
 }
 
-func (o *fakeOps) CheckHealth(_ context.Context, _ int, certPEM []byte) error {
+func (o *fakeOps) CheckHealth(_ context.Context, port int, certPEM []byte) error {
 	o.h.healthCalls++
+	o.h.checkedPort = port
 	o.h.healthPEM = append([]byte(nil), certPEM...)
 	if o.h.alwaysFailHealth || o.h.healthCalls <= o.h.healthFailures {
 		return errors.New("模拟 /healthz 尚未就绪")
 	}
 	return nil
+}
+
+func (o *fakeOps) ServiceListeners(_ context.Context, unit string) ([]SocketListener, error) {
+	if err := o.h.listenerErrors[unit]; err != nil {
+		return nil, err
+	}
+	if listeners, exists := o.h.listeners[unit]; exists {
+		return append([]SocketListener(nil), listeners...), nil
+	}
+	switch unit {
+	case unitName:
+		if o.h.checkedPort == 0 {
+			return nil, errors.New("模拟面板尚未报告监听端口")
+		}
+		return []SocketListener{{Network: "tcp", Address: "0.0.0.0", Port: o.h.checkedPort}}, nil
+	case xrayUnitName:
+		return []SocketListener{{Network: "tcp", Address: "0.0.0.0", Port: 443}}, nil
+	case caddyUnitName:
+		return []SocketListener{{Network: "tcp", Address: "127.0.0.1", Port: 8443}}, nil
+	}
+	return nil, fmt.Errorf("模拟未知服务 %s", unit)
 }
 
 func (o *fakeOps) ProbePublicIP(_ context.Context) (string, error) {
@@ -208,6 +252,9 @@ func (r *fakeRunner) Run(_ context.Context, stdin string, name string, args ...s
 		if len(args) > 0 {
 			action = args[0]
 		}
+		if _, err := fail("systemctl " + strings.Join(args, " ")); err != nil {
+			return CommandResult{Stderr: "模拟失败：systemctl " + strings.Join(args, " "), ExitCode: 1}, err
+		}
 		if _, err := fail("systemctl " + action); err != nil {
 			return CommandResult{Stderr: "systemctl 模拟失败：" + action, ExitCode: 1}, err
 		}
@@ -220,7 +267,22 @@ func (r *fakeRunner) Run(_ context.Context, stdin string, name string, args ...s
 		if _, err := fail("version"); err != nil {
 			return CommandResult{Stderr: "version 模拟失败", ExitCode: 1}, err
 		}
-		return CommandResult{Stdout: fmt.Sprintf("vpshub %s (commit test, built test)\n", h.releaseVersion)}, nil
+		switch filepath.Base(name) {
+		case "xray":
+			output := h.xrayVersionOutput
+			if output == "" {
+				output = fmt.Sprintf("Xray %s (test fake, linux/amd64)\nA unified platform for testing.\n", strings.TrimPrefix(h.xrayVersion, "v"))
+			}
+			return CommandResult{Stdout: output}, nil
+		case "caddy":
+			output := h.caddyVersionOutput
+			if output == "" {
+				output = fmt.Sprintf("%s h1:testfake\n", h.caddyVersion)
+			}
+			return CommandResult{Stdout: output}, nil
+		default:
+			return CommandResult{Stdout: fmt.Sprintf("vpshub %s (commit test, built test)\n", h.releaseVersion)}, nil
+		}
 	}
 	if len(args) > 0 && args[0] == "init" {
 		return h.fakeInit(args, stdin)
@@ -348,6 +410,10 @@ func newHarness(t *testing.T) *fakeHost {
 		localIPs:       []string{"10.0.0.5", "fd00::5"},
 		missingTools:   map[string]bool{},
 		fail:           map[string]error{},
+		listeners:      map[string][]SocketListener{},
+		listenerErrors: map[string]error{},
+		xrayVersion:    testXrayVersion,
+		caddyVersion:   testCaddyVersion,
 	}
 	for _, dir := range []string{"etc/systemd/system", "etc", "opt", "var/lib", "run/systemd/system"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
@@ -356,6 +422,7 @@ func newHarness(t *testing.T) *fakeHost {
 	}
 	h.writeFile("/etc/os-release", "ID=ubuntu\nVERSION_ID=\"24.04\"\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n")
 	h.writeFile("/keep.txt", "unrelated-preexisting-file")
+	h.buildTestRuntimeArchives(t)
 	return h
 }
 
@@ -379,6 +446,103 @@ func makeSourceBinary(t *testing.T, content string) (string, string) {
 	return path, hex.EncodeToString(digest[:])
 }
 
+func (h *fakeHost) buildTestRuntimeArchives(t *testing.T) {
+	t.Helper()
+	dir := h.rootPath("/test-fixtures")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir fixtures: %v", err)
+	}
+	xrayName := fmt.Sprintf("xray-%s-linux-%s.zip", h.xrayVersion, h.goarch)
+	xrayPath := filepath.Join(dir, xrayName)
+	h.writeTestZip(t, xrayPath, []testArchiveMember{
+		{"xray", 0o755, []byte("fake official xray binary bytes\n")},
+		{"geoip.dat", 0o644, []byte("fake geoip database\n")},
+		{"geosite.dat", 0o644, []byte("fake geosite database\n")},
+		{"LICENSE", 0o644, []byte("fake Xray MPL-2.0 license fixture\n")},
+		{"README.md", 0o644, []byte("ignored xray readme fixture\n")},
+	})
+	h.xrayArchivePath, h.xrayFilename, h.xraySize, h.xraySHA256 = archiveFacts(t, xrayPath)
+
+	caddyName := fmt.Sprintf("caddy-%s-linux-%s.tar.gz", h.caddyVersion, h.goarch)
+	caddyPath := filepath.Join(dir, caddyName)
+	h.writeTestTarGz(t, caddyPath, []testArchiveMember{
+		{"LICENSE", 0o644, []byte("fake Caddy Apache-2.0 license fixture\n")},
+		{"README.md", 0o644, []byte("ignored caddy readme fixture\n")},
+		{"caddy", 0o755, []byte("fake official caddy binary bytes\n")},
+	})
+	h.caddyArchivePath, h.caddyFilename, h.caddySize, h.caddySHA256 = archiveFacts(t, caddyPath)
+}
+
+type testArchiveMember struct {
+	name string
+	mode os.FileMode
+	data []byte
+}
+
+func (h *fakeHost) writeTestZip(t *testing.T, path string, members []testArchiveMember) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create test zip: %v", err)
+	}
+	writer := zip.NewWriter(file)
+	for _, member := range members {
+		header := &zip.FileHeader{Name: member.name, Method: zip.Deflate}
+		header.SetMode(member.mode)
+		entry, err := writer.CreateHeader(header)
+		if err != nil {
+			t.Fatalf("create zip member: %v", err)
+		}
+		if _, err := entry.Write(member.data); err != nil {
+			t.Fatalf("write zip member: %v", err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close zip writer: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+}
+
+func (h *fakeHost) writeTestTarGz(t *testing.T, path string, members []testArchiveMember) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create test tar.gz: %v", err)
+	}
+	gz := gzip.NewWriter(file)
+	tw := tar.NewWriter(gz)
+	for _, member := range members {
+		header := &tar.Header{Name: member.name, Mode: int64(member.mode.Perm()), Size: int64(len(member.data)), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(header); err != nil {
+			t.Fatalf("write tar header: %v", err)
+		}
+		if _, err := tw.Write(member.data); err != nil {
+			t.Fatalf("write tar member: %v", err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar writer: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("close gzip writer: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("close tar.gz: %v", err)
+	}
+}
+
+func archiveFacts(t *testing.T, path string) (string, string, int64, string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fixture archive: %v", err)
+	}
+	digest := sha256.Sum256(data)
+	return path, filepath.Base(path), int64(len(data)), hex.EncodeToString(digest[:])
+}
+
 func (h *fakeHost) installer(source, digest, input string, out io.Writer) *Installer {
 	return New(Options{
 		Root:              h.root,
@@ -391,6 +555,16 @@ func (h *fakeHost) installer(source, digest, input string, out io.Writer) *Insta
 		AllowNonTTYSecret: true,
 		Ops:               &fakeOps{h: h},
 		Runner:            &fakeRunner{h: h},
+		XrayArchivePath:   h.xrayArchivePath,
+		XrayFilename:      h.xrayFilename,
+		XraySHA256:        h.xraySHA256,
+		XraySize:          h.xraySize,
+		XrayVersion:       h.xrayVersion,
+		CaddyArchivePath:  h.caddyArchivePath,
+		CaddyFilename:     h.caddyFilename,
+		CaddySHA256:       h.caddySHA256,
+		CaddySize:         h.caddySize,
+		CaddyVersion:      h.caddyVersion,
 	})
 }
 
@@ -398,6 +572,11 @@ func (h *fakeHost) managedPaths() []string {
 	return []string{
 		h.rootPath(programDir), h.rootPath(dataDir), h.rootPath(etcDir),
 		h.rootPath(unitPath), h.rootPath(tlsDir),
+		h.rootPath(xrayPackageDir), h.rootPath(xrayBinaryPath),
+		h.rootPath(xrayPackageDir + "/LICENSE"), h.rootPath(xrayConfigDir), h.rootPath(xrayConfigPath),
+		h.rootPath(xrayUnitPath), h.rootPath(caddyPackageDir), h.rootPath(caddyBinaryPath),
+		h.rootPath(caddyPackageDir + "/LICENSE"), h.rootPath(caddyConfigDir), h.rootPath(caddyConfigPath),
+		h.rootPath(caddyUnitPath),
 	}
 }
 
@@ -408,11 +587,13 @@ func (h *fakeHost) assertNoManagedState(t *testing.T) {
 			t.Errorf("managed path was not removed: %s (err=%v)", path, err)
 		}
 	}
-	if _, exists := h.users[serviceUser]; exists {
-		t.Errorf("service user still exists after rollback")
-	}
-	if _, exists := h.groups[serviceUser]; exists {
-		t.Errorf("service group still exists after rollback")
+	for _, name := range []string{serviceUser, xrayServiceName, caddyServiceName} {
+		if _, exists := h.users[name]; exists {
+			t.Errorf("service user %s still exists after rollback", name)
+		}
+		if _, exists := h.groups[name]; exists {
+			t.Errorf("service group %s still exists after rollback", name)
+		}
 	}
 	keep := h.rootPath("/keep.txt")
 	if data, err := os.ReadFile(keep); err != nil || string(data) != "unrelated-preexisting-file" {
@@ -467,6 +648,11 @@ func TestPreflightRejectsBadEnvironmentAndExistingInstall(t *testing.T) {
 		}, "不在支持范围"},
 		{"existing-data", func(h *fakeHost) { h.writeFile("/var/lib/vpshub/keep.bin", "old") }, "拒绝覆盖"},
 		{"existing-user", func(h *fakeHost) { h.users[serviceUser] = 1001; h.groups[serviceUser] = 1001 }, "系统用户"},
+		{"existing-xray-unit", func(h *fakeHost) { h.writeFile("/etc/systemd/system/xray.service", "old unit") }, "拒绝覆盖"},
+		{"existing-caddy-unit", func(h *fakeHost) { h.writeFile("/etc/systemd/system/caddy.service", "old unit") }, "拒绝覆盖"},
+		{"existing-xray-user", func(h *fakeHost) { h.users["xray"] = 1002; h.groups["xray"] = 1002 }, "系统用户"},
+		{"occupied-443", func(h *fakeHost) { h.occupied[443] = true }, "端口 443"},
+		{"occupied-8443", func(h *fakeHost) { h.occupied[8443] = true }, "端口 8443"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
