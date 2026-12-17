@@ -2,7 +2,7 @@
 
 VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控制面板。项目按 `vps_hub_v2.md`（v2.0，2026-12-17）分阶段交付，代码采用 [MIT 许可证](LICENSE)。
 
-> **当前状态：M2（面板安全基座与管理员登录）已通过项目负责人评审，于 2026-12-17 合并到 `main` 并完成线上发布。最新线上版本 `0.2.0-m2.3`，Alwaysdata 主源与 GitHub Release 兜底均已发布；独立从主源实际下载的清单、签名、校验和与双架构二进制全部通过验签、SHA-256 和大小核对，等待项目负责人最终上线验收。M3 尚未开始。**
+> **当前状态：M2（面板安全基座与管理员登录）已于 2026-12-17 完成合并、发布和独立上线验收，验收结论：通过。最新线上版本 `0.2.0-m2.3`，Alwaysdata 主源与 GitHub Release 兜底均已发布；从主源实际下载的清单、签名、校验和与双架构二进制全部通过验签、SHA-256 和大小核对。M3 尚未开始。**
 >
 > M2 发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`（保留审查历史的非快进合并提交），发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073) 的六个作业全部 success：preflight、verify（含 race）、amd64/arm64 两个静态二进制、签名与 GitHub 兜底、Alwaysdata 强制上传回读，以及独立 `verify-primary`。独立下载验收见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 第 8 节。
 >
@@ -134,9 +134,9 @@ M2 没有新增 Secrets，也没有向代码、日志、测试、文档或对话
 
 - M1 历史线上版本为 `0.1.0-m1.2`，两次真实发布/独立验签记录在 [M1 报告](docs/M1_TEST_REPORT.md)。
 - **M2 发布（2026-12-17）**：负责人评审通过审查分支 `m2-auth-foundation @ 116a776` 后，用非快进合并提交 `7a718138ea56366f0c9afff8d655537a1a02140c` 合并到 `main` 并推送。该次 push 触发唯一一次发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073)，六个作业全部 success；工作流发布 `vpshub 0.2.0-m2.3`，Alwaysdata 强制上传/回读与 `verify-primary` 成功，GitHub Release 兜底步骤成功。
-- **独立主源验收**：从 `https://guitu.alwaysdata.net/` 实际下载 `deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`vpshub-0.2.0-m2.3-linux-amd64`、`vpshub-0.2.0-m2.3-linux-arm64`；用仓库公钥独立验签通过，两个资产 SHA-256 与大小均与清单一致，GNU `sha256sum --strict -c SHA256SUMS` 四条全部 `OK`，`SHA256SUMS` 条目集合精确无多余。详细哈希/大小见 [M2 报告第 8 节](docs/M2_TEST_REPORT.md)。
-- 发布后只更新 `README.md` 与 `docs/` 证据，不修改 `registry.yml` 的触发路径（不匹配 `registry.yml` 的 `paths`），因此不会触发无意义的再次发版；本次发布没有改签名密钥、强制 Alwaysdata 步骤或 80 MiB RSS 门禁。
-- 当前等待项目负责人最终上线验收；M3 及之后模块尚未开始，不提前推进。
+- **独立主源验收（最终复核）**：本轮新建目录并重新从 `https://guitu.alwaysdata.net/` 实际下载 `deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`vpshub-0.2.0-m2.3-linux-amd64`、`vpshub-0.2.0-m2.3-linux-arm64`；仓库验签脚本与仅用 Node 内置 `crypto` 的独立验签均通过，两个资产 SHA-256 与大小均与已签名清单一致，GNU `sha256sum --strict -c SHA256SUMS` 四条全部 `OK`，`SHA256SUMS` 条目集合精确无多余。详细哈希/大小见 [M2 报告第 8 节](docs/M2_TEST_REPORT.md)。
+- 发布收尾只更新 `README.md` 与 `docs/` 证据，不修改 `registry.yml` 的触发路径（不匹配 `registry.yml` 的 `paths`），因此不会触发无意义的再次发版；本次 M2 发布没有改签名密钥、强制 Alwaysdata 步骤或 80 MiB RSS 门禁。
+- **上线验收结论：通过，M2 可按已评审范围交付；无需项目负责人再配置或放行。** M3 及之后模块尚未开始，待另行下达任务书，不提前推进。
 
 ## 工程决定与延伸阅读
 
