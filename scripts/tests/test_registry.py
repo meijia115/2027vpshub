@@ -114,6 +114,58 @@ class RegistryManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "snapshot tag"):
             build_panel_plan(self.dist, VERSION, "../registry")
 
+    def _write_m3_assets(self) -> tuple[Path, dict[str, Path]]:
+        bootstrap = self.dist / "install.sh"
+        bootstrap.write_bytes(b"#!/usr/bin/env bash\necho verified bootstrap\n")
+        installer_amd64 = self.dist / f"vpshub-installer-{VERSION}-linux-amd64"
+        installer_arm64 = self.dist / f"vpshub-installer-{VERSION}-linux-arm64"
+        installer_amd64.write_bytes(b"installer-amd64-bytes")
+        installer_arm64.write_bytes(b"installer-arm64-bytes-longer")
+        return bootstrap, {"amd64": installer_amd64, "arm64": installer_arm64}
+
+    def test_m3_plan_includes_signed_bootstrap_and_installer_package(self) -> None:
+        bootstrap, installers = self._write_m3_assets()
+        plan = build_panel_plan(self.dist, VERSION, "registry-v1", with_installer=True)
+        self.assertEqual([p["slug"] for p in plan["packages"]], ["vpshub", "vpshub-installer"])
+        panel, installer = plan["packages"]
+        self.assertEqual(set(panel["assets"]), {"amd64", "arm64", "noarch"})
+        self.assertEqual(panel["assets"]["noarch"], {"filename": bootstrap.name})
+        self.assertEqual(panel["policy"], "semver")
+        self.assertIs(panel["upgrade"], True)
+        self.assertEqual(installer["version"], VERSION)
+        self.assertEqual(installer["policy"], "pinned")
+        self.assertIs(installer["upgrade"], False)
+        self.assertEqual(set(installer["assets"]), {"amd64", "arm64"})
+        for arch, path in installers.items():
+            self.assertEqual(installer["assets"][arch], {"filename": path.name})
+
+        manifest = build_manifest(self.dist, plan, sequence=88, issued_at=STAMP)
+        m_panel, m_installer = manifest["packages"]
+        for package, key, path in (
+            (m_panel, "noarch", bootstrap),
+            (m_installer, "amd64", installers["amd64"]),
+            (m_installer, "arm64", installers["arm64"]),
+        ):
+            data = path.read_bytes()
+            asset = package["assets"][key]
+            self.assertEqual(asset["filename"], path.name)
+            self.assertEqual(asset["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(asset["size"], len(data))
+        self.assertEqual(len(m_panel["assets"]) + len(m_installer["assets"]), 5)
+
+    def test_m3_plan_requires_bootstrap_and_both_installer_binaries(self) -> None:
+        bootstrap, installers = self._write_m3_assets()
+        bootstrap.unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            build_panel_plan(self.dist, VERSION, "registry-v1", with_installer=True)
+        bootstrap.write_bytes(b"#!/usr/bin/env bash\n")
+        installers["arm64"].unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            build_panel_plan(self.dist, VERSION, "registry-v1", with_installer=True)
+        installers["arm64"].write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            build_panel_plan(self.dist, VERSION, "registry-v1", with_installer=True)
+
     def test_manifest_hashes_actual_bytes_and_rejects_recorded_digest_or_size_drift(self) -> None:
         plan = self.panel_plan()
         plan["packages"][0]["assets"]["amd64"]["sha256"] = "0" * 64

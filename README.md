@@ -2,11 +2,43 @@
 
 VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控制面板。项目按 `vps_hub_v2.md`（v2.0，2026-12-17）分阶段交付，代码采用 [MIT 许可证](LICENSE)。
 
-> **当前状态：M2（面板安全基座与管理员登录）已于 2026-12-17 完成合并、发布和独立上线验收，验收结论：通过。最新线上版本 `0.2.0-m2.3`，Alwaysdata 主源与 GitHub Release 兜底均已发布；从主源实际下载的清单、签名、校验和与双架构二进制全部通过验签、SHA-256 和大小核对。M3 尚未开始。**
+> **当前状态：M3 安装器 v1 已完成开发并推送只读审查分支 `m3-installer`，尚未合并 `main`、尚未发布线上版本，等待项目负责人评审验收。线上稳定版本仍为 `0.2.0-m2.3`；在验收和正式发布前，下文的 M3 安装命令只用于评审，不应视为已上线服务。**
 >
-> M2 发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`（保留审查历史的非快进合并提交），发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073) 的六个作业全部 success：preflight、verify（含 race）、amd64/arm64 两个静态二进制、签名与 GitHub 兜底、Alwaysdata 强制上传回读，以及独立 `verify-primary`。独立下载验收见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 第 8 节。
+> M3 范围与实现见 [ADR-0004](docs/adr/0004-m3-signed-installer.md) 和 [M3 审查验证报告](docs/M3_TEST_REPORT.md)。M2 已发布提交为 `7a718138ea56366f0c9afff8d655537a1a02140c`，上线验收见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md)。
 >
-> M2 设计与资源证据：[ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)；只读评审 CI [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 的 Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁，竞态测试通过。历史审查分支仍保留：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。
+> M2 设计与资源证据：[ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)；Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁。历史审查分支仍保留：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。
+
+## M3 一键安装（审查分支，尚未发布）
+
+目标：在一台干净的 Debian 12+ 或 Ubuntu 24.04+（amd64/arm64）VPS 上，只安装 VPS Hub 面板本体、自签 HTTPS 证书与 systemd 服务。Xray、Caddy、acme.sh、系统防火墙管理、升级/重装/卸载向导均**不在 M3 范围**；不会监听 80/443/8443。
+
+需要：`sudo` 权限、正在运行的 systemd，以及系统自带的 `curl`、`openssl`、`base64`、`sha256sum` 等基础工具。安装器不要求目标机有 Go、Node 或 Python。
+
+安装前请先切到审查分支（验收合并后才是主分支），然后复制**整条命令**到终端执行：
+
+```bash
+bash -c 'set -u; p=https://guitu.alwaysdata.net/install.sh; g=https://github.com/meijia115/2027vpshub/releases/download/registry-v1/install.sh; f=$(mktemp) || exit 1; t=0; trap "rm -f -- \"$f\"" EXIT; if ! curl -fsSL --connect-timeout 15 --max-time 180 --proto "=https" --proto-redir "=https" "$p" -o "$f"; then printf "%s\n" "Alwaysdata 主源引导脚本下载失败（网络超时、DNS、证书或站点不可用）。是否明确同意改用 GitHub 兜底源？[y/N]（只有 y/yes 才同意）：" >&2; IFS= read -r a || a=; case "${a,,}" in y|yes|是) t=1;; *) printf "你未同意切换，已安全退出。\n" >&2; exit 1;; esac; curl -fsSL --connect-timeout 15 --max-time 180 --proto "=https" --proto-redir "=https" "$g" -o "$f" || { printf "GitHub 兜底源也下载失败，已安全退出。\n" >&2; exit 1; }; fi; if [ "$t" = 1 ]; then sudo bash "$f" --fallback-consented; else sudo bash "$f"; fi'
+```
+
+> 审查分支尚未发布，因此上述线上地址目前仍是 M2 版本、不能安装 M3；验收并发布 `0.3.0-m3.<run_number>` 后才会生效。请勿直接用 `curl ... | sudo bash`：安装器需要终端读取中文交互问题和隐藏密码，本命令先把引导脚本存入私有临时文件，再以 `sudo bash` 运行。
+
+安装过程中：
+
+- 全程中文。HTTPS 端口默认给出一个随机高位空闲端口（可自填 **10000–65535**，80/443/8443 禁用）；入口路径默认随机 24 位；用户名默认 `admin`；密码输入不回显，**直接回车则自动生成 24 位高强度随机密码**，也可自行输入并二次确认。
+- 安装程序先验签并核对已下载的安装程序/面板程序的大小与 SHA-256，再启动。**默认只访问 Alwaysdata 主源**；主源网络下载失败时说明原因并询问是否同意改试本项目 GitHub Release，拒绝就退出，绝不静默切源。**签名、哈希或大小校验失败立即中止，且不会改用兜底源**；同意兜底后仍先验签再校验文件。
+- 引导脚本自身通过 HTTPS 获取，是信任边界：它内置本项目 Ed25519 公钥，后续清单必须用该公钥验签后才会被解析；被篡改的引导脚本本身或已失陷的 HTTPS 域名不在签名能防护的范围内。
+- 自签 HTTPS 证书在本机生成：ECDSA P-256、SHA-256、有效期 365 天，SAN 含 `127.0.0.1`、检测到的本机 IP 与（若探测成功的）公网 IP、`localhost`。私钥文件 `0640 root:vpshub`、证书目录 `0750 root:vpshub`。
+- 静态二进制位于 `/opt/vpshub/vpshub`（`0755 root:root`，目录只读），运行数据位于 `/var/lib/vpshub`（`0700 vpshub:vpshub`，`panel.db`/`master.key` 仍为 `0600`），证书与配置位于 `/etc/vpshub/tls/`，systemd 单元为 `/etc/systemd/system/vpshub.service`，专用无登录用户为 `vpshub`。服务使用 systemd 沙箱、限内存/任务数/日志速率，只允许写数据目录。
+- 安装完成前会用**本次生成的自签证书**严格校验本机 `https://127.0.0.1:<端口>/healthz`（不关闭 TLS 校验）；成功后终端黄色高亮显示登录卡片一次，包含访问地址、管理员用户名、密码、自签证书“高级 → 继续前往”说明与 `sudo systemctl` 管理命令。密码只显示一次，不写入程序、配置、数据库明文或日志。
+- 自动探测公网 IP 失败**不会**判安装失败：卡片会提示用本机网卡地址或把主机部分替换为云控制台公网 IP。安装器**不修改任何系统防火墙或云安全组**；若检测到可能启用本机防火墙会明确警告。仅在云安全组/防火墙放行所选 TCP 端口并从外网执行 `curl -k https://<公网IP>:<端口>/healthz` 返回 `status ok` 后，才能确认公网可达；本机安装器不会替你宣称已验证公网。
+- 发现 `/opt/vpshub`、`/var/lib/vpshub`、`/etc/vpshub`、`vpshub.service` 或系统用户/用户组已存在时，拒绝覆盖并保留原数据，提示升级/重装向导属于后续版本。安装自身失败会自动回滚本次创建的内容（用户、程序、证书、数据、单元、启用状态）。
+- 本版**没有**升级、覆盖重装、卸载、`vps_openip`、`vps_reset`、`vps_update` 或完整防火墙管理。证书 365 天后到期；续期/升级流程留待后续版本。
+
+### M3 发布与测试入口
+
+- 发布清单新增 `vpshub` 包的 `noarch` 资产 `install.sh`（签名引导）以及 `vpshub-installer` 包（`amd64`/`arm64` 安装程序）；面板包仍有 `amd64`/`arm64` 静态二进制。它们在 `dist` 中由流水线按实际字节计算 SHA-256 和大小、写入同一份 `deps-manifest.json` 并 Ed25519 签名；版本前缀为 `0.3.0-m3.<run_number>`，Alwaysdata 强制上传/回读和独立验签保持必需。
+- 审查分支只读 CI：`.github/workflows/m2-checks.yml`（名称已改为 M3 review checks，触发分支含 `m3-installer`），无生产 Secrets，不发布。Ubuntu 作业会真实执行引导脚本、验签下载、安装布局、systemd 服务、HTTPS 健康、登录/2FA 及已有安装拒绝保护。
+- 本地离线测试：`go test ./internal/installer ./cmd/vpshub-installer`、`python3 -m unittest scripts.tests.test_install_bootstrap`；全部测试命令见下文“本地开发与测试”。
 
 ## M2 交付了什么
 
@@ -58,7 +90,7 @@ curl -i http://127.0.0.1:10443/<入口>/api/session # 未登录：401
 
 匿名端点与受保护端点清单、Cookie/CSRF/限速/TOTP 防重放设计见 [ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)。
 
-## 本地开发与测试（M2）
+## 本地开发与测试（M3 沿用 M2 命令并新增安装器用例）
 
 先构建前端，再跑 Go 测试（Go 通过 `go:embed` 嵌入 `web/dist`）：
 
@@ -76,15 +108,17 @@ go test -count=1 ./...
 python3 -m compileall -q scripts
 python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
+bash -n scripts/install_bootstrap.sh.in scripts/ci_linux_install_e2e.sh
 ```
 
-本机 Windows 验证环境没有 C 编译器，`-race` 由 Linux CI（`m2-checks.yml`、`registry.yml` 的 verify 作业）运行并通过，结果记录在 [M2 验证报告](docs/M2_TEST_REPORT.md)。测试只用临时数据目录、临时密码/测试密钥与本机回环服务，不读取任何真实签名私钥、FTP 账密或生产数据。
+`go test ./...` 自动包含新增的 `internal/installer`（交互、布局、回滚、真实 TLS 健康等）和 `cmd/vpshub-installer`。Python 测试新增 `scripts.tests.test_install_bootstrap`（用临时测试密钥与假 `curl` 验证主源/同意切源/兜底仍验签/篡改拒绝）；Node 测试扩展了 M3 清单契约。真实 Ubuntu 安装链（sudo、systemd、systemd-analyze、HTTPS、登录与 2FA）由 `.github/workflows/m2-checks.yml` 的 `installer-linux-e2e` 作业在临时 GitHub 托管机上执行，结果记录在 [M3 审查验证报告](docs/M3_TEST_REPORT.md)；`-race`、RSS 门禁和完整回归仍由只读 CI 运行。测试只用临时目录、临时密码/测试密钥与本机回环服务，不读取任何真实签名私钥、FTP 账密或生产数据。
 
 ## 目录说明
 
 | 路径 | 用途 |
 | --- | --- |
 | `cmd/vpshub/` | 面板入口：`init` 本机初始化、`serve` 监听/优雅退出、`version` |
+| `cmd/vpshub-installer/`、`internal/installer/` | M3 首次安装程序：中文交互、环境检查、自签证书、systemd 单元、严格 HTTPS 健康、回滚（仅安装时运行） |
 | `internal/store/` | SQLite 打开/PRAGMA、私有限制、版本化迁移与迁移前一致性备份 |
 | `internal/vault/` | 0600 主密钥创建/读取、AES-256-GCM、域分离 HMAC |
 | `internal/auth/` | 口令/策略、会话、CSRF 预认证、限速审计、TOTP/恢复码与本机应急接口 |
@@ -93,22 +127,23 @@ node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 | `web/` | Vue 3 + TypeScript 严格模式 + Vite + Element Plus 源码与 `embed` 入口 |
 | `docs/adr/0001…0002`、`docs/M1_TEST_REPORT.md` | M1 发布底座/骨架/线上验收历史记录（M1 报告的当时证据不变，顶部仅加 M2 后续状态注记） |
 | `docs/adr/0003-m2-auth-security-foundation.md`、`docs/M2_TEST_REPORT.md` | M2 设计决定、依赖与资源/测试/验收报告 |
-| `.github/workflows/registry.yml` | 唯一发布工作流：只更新 M2 版本前缀与冒烟初始化步骤，验签/Alwaysdata 强制逻辑/RSS 门禁未变；在 `main` 的发布路径变化时触发，审查分支与纯文档推送不会运行它 |
-| `.github/workflows/m2-checks.yml` | 只读审查 CI：前端类型检查/构建、gofmt/vet/测试/race、M1 离线回归、Linux 静态二进制与 80 MiB RSS 门禁；无发布步骤/无 Secrets |
-| `scripts/` | M1 签名、清单、校验和、发布与独立验签脚本，及只读 CI 辅助诊断；运行时面板完全不依赖它们 |
+| `docs/adr/0004-m3-signed-installer.md`、`docs/M3_TEST_REPORT.md` | M3 自签安装、信任边界、权限/回滚设计与审查验证证据 |
+| `.github/workflows/registry.yml` | 唯一发布工作流（只在 `main` 触发）：M3 构建面板/安装程序、渲染 `install.sh`、生成统一签名清单并强制上传 Alwaysdata/回读/独立验签；审查分支与纯文档推送不会运行它 |
+| `.github/workflows/m2-checks.yml` | 只读审查 CI（文件名沿用）：前端类型检查/构建、gofmt/vet/测试/race、Python/Node 离线回归、Linux 静态二进制与 80 MiB RSS 门禁，以及临时 Ubuntu 真实安装/systemd/HTTPS/登录 2FA 作业；无发布步骤/无 Secrets |
+| `scripts/` | M1/M2 签名、清单、校验和、发布与独立验签；M3 引导模板/渲染、离线测试和只读 CI 辅助脚本。目标机运行时不依赖 Go/Node/Python |
 
-## 发布契约（M1，保持有效）
+## 发布契约（M1/M2 红线，M3 追加安装资产）
 
-`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M2 保留这条链的验签、哈希、强制上传与回读逻辑，并在 2026-12-17 获批合并后由 `registry.yml` 实际完成 M2 线上发布。
+`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M3 保留这条链的验签、哈希、强制上传与回读逻辑，只在评审验收后合并 `main` 时由 `registry.yml` 发布。当前分支审查期间不替换线上 M2 版本。
 
 ### 清单与签名
 
-- `dist/deps-manifest.json` 是 UTF-8 JSON，`schema_version: 1`，字段遵循 v2.0 §6.2：顶层 `schema_version`、`snapshot_tag`、`sequence`、`issued_at`、`synced_at`、`packages`；每包 `slug`、`display_name`、`repo`、`version`、`policy`、`upgrade`、`synced_at`、`assets`。面板包 `slug: "vpshub"`、`policy: "semver"`、`upgrade: true`，资产为 `amd64`、`arm64` 静态 Linux 二进制。
+- `dist/deps-manifest.json` 是 UTF-8 JSON，`schema_version: 1`，字段遵循 v2.0 §6.2：顶层 `schema_version`、`snapshot_tag`、`sequence`、`issued_at`、`synced_at`、`packages`；每包 `slug`、`display_name`、`repo`、`version`、`policy`、`upgrade`、`synced_at`、`assets`。面板包 `slug: "vpshub"`、`policy: "semver"`、`upgrade: true`，资产为 `amd64`/`arm64` 静态 Linux 二进制及 `noarch` 的 `install.sh`；M3 还包含 `vpshub-installer` 包（`policy: "pinned"`、`upgrade: false`）的 `amd64`/`arm64` 安装程序。`verify_release.mjs` 会强制核对这三类新增资产。
 - `deps-manifest.sig` 是 64 字节 Ed25519 签名值的标准 Base64 单行 + LF，签名对象是清单**原始字节**。签名前确认私钥与仓库公钥为同一对；签名后先用仓库公钥验签，再生成 `SHA256SUMS`。
 - `SHA256SUMS` 只覆盖清单实际声明的资产、`deps-manifest.json`、`deps-manifest.sig`，按文件名排序；上传器再次核对清单/签名/校验和/资产并拒绝多余或缺失文件。
 - **Alwaysdata 上传顺序**：全部资产 → `deps-manifest.sig` → `deps-manifest.json` → `SHA256SUMS`；每个文件先写隐藏临时名再改名，先 FTPS 回读、全部结束后再公开 HTTPS 回读。缺 `ALWAYSDATA_FTP_USER`/`ALWAYSDATA_FTP_PASSWORD`、上传/改名/回读失败、公开 HTTPS 内容不一致都会使工作流失败；没有跳过开关。最后独立 `verify-primary` 作业重新从 Alwaysdata 下载、验签并核对每个资产 SHA-256 与大小。
-- 版本/标签：M2 已发布版本为 `0.2.0-m2.3`（发布时 `GITHUB_RUN_NUMBER=3`）；滚动 Release 标签仍 `registry-v1`。M1 的 `0.1.0-m1.2` 记录保留在 [M1 报告](docs/M1_TEST_REPORT.md)。
-- 切源红线：运行时/安装器默认只访问 Alwaysdata 主源；主源失败时必须用中文说明原因并取得用户明确同意后才可访问 GitHub 兜底，脚本禁止静默切源。M2 没有实现运行时下载器，这条规则未被违反。
+- 版本/标签：线上仍为 M2 `0.2.0-m2.3`；M3 发布工作流的版本前缀已改为 `0.3.0-m3.<GITHUB_RUN_NUMBER>`，滚动 Release 标签仍 `registry-v1`。M1 的 `0.1.0-m1.2` 记录保留在 [M1 报告](docs/M1_TEST_REPORT.md)。
+- 切源红线：安装器默认只访问 Alwaysdata 主源；主源网络下载失败时必须用中文说明原因并取得用户明确同意后才可访问 GitHub 兜底，拒绝即退出；签名/哈希/大小失败立即终止且不切源。M3 首次实现了这个下载器/引导流程，并保留“同意后仍先验签”的规则。
 
 ### 当前内置公钥
 
@@ -128,7 +163,7 @@ node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 | Variable | `ALWAYSDATA_REMOTE_DIR` | 默认 `www`，对应网站根目录；不得含 `..` 或绝对路径 |
 | Variable | `PUBLIC_BASE_URL` | 默认 `https://guitu.alwaysdata.net`；独立回读/验签基地址，生产必须 HTTPS |
 
-M2 没有新增 Secrets，也没有向代码、日志、测试、文档或对话输出任何 Secret 值；发布时仅由既有 GitHub Actions 运行器按原工作流读取已配置的 Secrets。只读 `m2-checks.yml` 明确只有 `contents: read`，不引用 `secrets.*`，无法发布。
+M3 没有新增 Secrets，也没有向代码、日志、测试夹具、文档或对话输出任何真实 Secret 值；测试只临时生成测试密钥。发布时仍只由既有 GitHub Actions 运行器读取已配置的 Secrets。只读 `m2-checks.yml` 只有 `contents: read`，不引用 `secrets.*`，无法发布。
 
 ## 发布记录与后续步骤
 
@@ -136,15 +171,17 @@ M2 没有新增 Secrets，也没有向代码、日志、测试、文档或对话
 - **M2 发布（2026-12-17）**：负责人评审通过审查分支 `m2-auth-foundation @ 116a776` 后，用非快进合并提交 `7a718138ea56366f0c9afff8d655537a1a02140c` 合并到 `main` 并推送。该次 push 触发唯一一次发布运行 [49999424073](https://github.com/meijia115/2027vpshub/actions/runs/49999424073)，六个作业全部 success；工作流发布 `vpshub 0.2.0-m2.3`，Alwaysdata 强制上传/回读与 `verify-primary` 成功，GitHub Release 兜底步骤成功。
 - **独立主源验收（最终复核）**：本轮新建目录并重新从 `https://guitu.alwaysdata.net/` 实际下载 `deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`vpshub-0.2.0-m2.3-linux-amd64`、`vpshub-0.2.0-m2.3-linux-arm64`；仓库验签脚本与仅用 Node 内置 `crypto` 的独立验签均通过，两个资产 SHA-256 与大小均与已签名清单一致，GNU `sha256sum --strict -c SHA256SUMS` 四条全部 `OK`，`SHA256SUMS` 条目集合精确无多余。详细哈希/大小见 [M2 报告第 8 节](docs/M2_TEST_REPORT.md)。
 - 发布收尾只更新 `README.md` 与 `docs/` 证据，不修改 `registry.yml` 的触发路径（不匹配 `registry.yml` 的 `paths`），因此不会触发无意义的再次发版；本次 M2 发布没有改签名密钥、强制 Alwaysdata 步骤或 80 MiB RSS 门禁。
-- **上线验收结论：通过，M2 可按已评审范围交付；无需项目负责人再配置或放行。** M3 及之后模块尚未开始，待另行下达任务书，不提前推进。
+- **M2 上线验收结论：通过，M2 可按已评审范围交付。** M3 目前是审查分支，未合并/未发布；待负责人评审通过后再按既有流程合并、真实发布并独立下载验签。M3 的发布与上线验收记录将在正式发布后补入 M3 报告，不能在审查阶段提前宣称完成。
 
 ## 工程决定与延伸阅读
 
 - [ADR-0001：M1 签名发布底座](docs/adr/0001-m1-signed-release-foundation.md)
 - [ADR-0002：M1 最小 Go 面板与低资源基线](docs/adr/0002-m1-panel-skeleton.md)
 - [ADR-0003：M2 持久化配置、管理员认证与安全基座](docs/adr/0003-m2-auth-security-foundation.md)
+- [ADR-0004：M3 一键安装器 v1 与自签 HTTPS/systemd 落位](docs/adr/0004-m3-signed-installer.md)
 - [M1 验证与上线验收报告](docs/M1_TEST_REPORT.md)
 - [M2 验证与交付报告](docs/M2_TEST_REPORT.md)
+- [M3 审查验证与交付报告](docs/M3_TEST_REPORT.md)
 - 需求基线：工作目录上一级的 `vps_hub_v2.md`，不在本仓库内修改。
 
 ## 许可证

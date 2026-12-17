@@ -69,6 +69,7 @@ export function validateManifest(manifest) {
   const slugs = new Set();
   const filenames = new Set(CONTROL_FILES);
   let panel = null;
+  let installer = null;
   for (const [packageIndex, pkg] of manifest.packages.entries()) {
     const prefix = `packages[${packageIndex}]`;
     if (!isObject(pkg)) {
@@ -137,6 +138,8 @@ export function validateManifest(manifest) {
     }
     if (pkg.slug === "vpshub") {
       panel = pkg;
+    } else if (pkg.slug === "vpshub-installer") {
+      installer = pkg;
     }
   }
   if (!panel) {
@@ -148,6 +151,24 @@ export function validateManifest(manifest) {
   for (const arch of ["amd64", "arm64"]) {
     if (!(arch in panel.assets)) {
       throw new Error(`manifest vpshub package is missing the ${arch} asset`);
+    }
+  }
+  if (!("noarch" in panel.assets) || panel.assets.noarch.filename !== "install.sh") {
+    throw new Error("manifest vpshub package is missing the noarch install.sh bootstrap asset");
+  }
+  if (!installer) {
+    throw new Error("manifest is missing the vpshub-installer package");
+  }
+  if (installer.version !== panel.version) {
+    throw new Error("manifest vpshub-installer version must match the vpshub panel version");
+  }
+  for (const arch of ["amd64", "arm64"]) {
+    if (!(arch in installer.assets)) {
+      throw new Error(`manifest vpshub-installer package is missing the ${arch} asset`);
+    }
+    const expectedName = `vpshub-installer-${panel.version}-linux-${arch}`;
+    if (installer.assets[arch].filename !== expectedName) {
+      throw new Error(`manifest vpshub-installer ${arch} asset must be named ${expectedName}`);
     }
   }
   return {
