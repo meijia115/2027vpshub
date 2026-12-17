@@ -43,12 +43,13 @@ func TestOpenFreshDatabaseAppliesVersionedSchemaAndReopens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open fresh: %v", err)
 	}
+	defer db.Close()
 	version, err := migrationVersion(ctx, db.SQL())
-	if err != nil || version != 1 {
-		t.Fatalf("migration version = %d, %v; want 1", version, err)
+	if err != nil || version != 2 {
+		t.Fatalf("migration version = %d, %v; want 2", version, err)
 	}
 	for _, table := range []string{"admins", "settings", "sessions", "login_challenges", "totp_credentials",
-		"recovery_codes", "login_throttle", "audit_events", "schema_migrations"} {
+		"recovery_codes", "login_throttle", "audit_events", "schema_migrations", "firewall_rules", "traffic_monthly"} {
 		var count int
 		if err := db.SQL().QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil || count != 1 {
@@ -77,7 +78,7 @@ func TestOpenFreshDatabaseAppliesVersionedSchemaAndReopens(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer reopened.Close()
-	if version, err := migrationVersion(ctx, reopened.SQL()); err != nil || version != 1 {
+	if version, err := migrationVersion(ctx, reopened.SQL()); err != nil || version != 2 {
 		t.Fatalf("version after reopen = %d, %v", version, err)
 	}
 }

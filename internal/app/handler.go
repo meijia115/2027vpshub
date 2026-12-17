@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/meijia115/2027vpshub/internal/auth"
+	"github.com/meijia115/2027vpshub/internal/ctl"
+	"github.com/meijia115/2027vpshub/internal/notify"
+	"github.com/meijia115/2027vpshub/internal/sysinfo"
 )
 
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -28,6 +31,10 @@ type handler struct {
 	svc         *auth.Service
 	entry       string
 	entryPrefix string
+	ctl         *ctl.Client
+	collector   *sysinfo.Collector
+	notifier    *notify.Service
+	openIPFile  string
 }
 
 // NewHandler builds the M2 surface: a health probe, embedded hashed assets, and
@@ -62,7 +69,11 @@ func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger, s
 		svc:         svc,
 		entry:       entry,
 		entryPrefix: "/" + entry,
+		ctl:         ctl.NewClient(""),
+		collector:   sysinfo.NewCollector(),
+		notifier:    notify.NewService(svc, logger),
 	}
+	svc.AddSink(h.notifier)
 	if h.version == "" {
 		h.version = "unknown"
 	}
@@ -74,7 +85,11 @@ func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger, s
 }
 
 func (h *handler) route(w http.ResponseWriter, r *http.Request) {
+	if !h.checkIPDirectAllowed(w, r) {
+		return
+	}
 	path := r.URL.Path
+	entryPrefix := "/" + h.svc.EntryPath()
 	switch {
 	case path == "/healthz":
 		h.methodOnly(w, r, http.MethodGet, h.health)
@@ -82,10 +97,10 @@ func (h *handler) route(w http.ResponseWriter, r *http.Request) {
 		h.methodOnly(w, r, http.MethodGet, h.favicon)
 	case strings.HasPrefix(path, "/assets/"):
 		h.methodOnly(w, r, http.MethodGet, h.asset)
-	case strings.HasPrefix(path, h.entryPrefix+"/api/"):
-		rest := strings.TrimPrefix(path, h.entryPrefix+"/api/")
+	case strings.HasPrefix(path, entryPrefix+"/api/"):
+		rest := strings.TrimPrefix(path, entryPrefix+"/api/")
 		h.serveAPI(w, r, rest)
-	case path == h.entryPrefix+"/":
+	case path == entryPrefix+"/":
 		h.methodOnly(w, r, http.MethodGet, h.home)
 	default:
 		w.Header().Set("Cache-Control", "no-store")

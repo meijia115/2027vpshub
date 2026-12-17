@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -38,12 +39,14 @@ type Service struct {
 	vault      *vault.Vault
 	hasher     *Hasher
 	dummyHash  string
+	mu         sync.RWMutex
 	policy     SecurityPolicy
 	entryPath  string
 	now        func() time.Time
 	logger     *slog.Logger
 	sinks      []AlertSink
 	auditCount atomic.Uint64
+	captcha    *CaptchaVerifier
 }
 
 // InitOptions configures the local, explicit first-time administrator setup.
@@ -282,13 +285,14 @@ func Open(ctx context.Context, opts OpenOptions) (*Service, error) {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	svc := &Service{
-		store:  db,
-		db:     db.SQL(),
-		vault:  encryptionKey,
-		hasher: hasher,
-		now:    now,
-		logger: logger,
-		sinks:  append([]AlertSink(nil), opts.Sinks...),
+		store:   db,
+		db:      db.SQL(),
+		vault:   encryptionKey,
+		hasher:  hasher,
+		now:     now,
+		logger:  logger,
+		sinks:   append([]AlertSink(nil), opts.Sinks...),
+		captcha: NewCaptchaVerifier(nil),
 	}
 	entryRaw, err := getSetting(ctx, svc.db, settingEntryPath)
 	if err != nil {
@@ -347,6 +351,8 @@ func (s *Service) EntryPath() string {
 	if s == nil {
 		return ""
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.entryPath
 }
 
@@ -355,6 +361,8 @@ func (s *Service) Policy() SecurityPolicy {
 	if s == nil {
 		return SecurityPolicy{}
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.policy
 }
 

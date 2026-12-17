@@ -82,6 +82,68 @@ func (o *realOps) PortAvailable(port int) error {
 	return listener.Close()
 }
 
+// PortOwner inspects /proc/net/tcp* and /proc/<pid>/fd to identify the process
+// holding a listening socket on port (e.g. "apache2 (PID 1234)").
+func (o *realOps) PortOwner(port int) string {
+	targetHex := fmt.Sprintf(":%04X", port)
+	inodes := make(map[string]struct{})
+	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		raw, err := os.ReadFile(table)
+		if err != nil {
+			continue
+		}
+		for idx, line := range strings.Split(string(raw), "\n") {
+			if idx == 0 {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 10 || fields[3] != "0A" {
+				continue
+			}
+			if strings.HasSuffix(strings.ToUpper(fields[1]), targetHex) {
+				inodes[fields[9]] = struct{}{}
+			}
+		}
+	}
+	if len(inodes) == 0 {
+		return ""
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return ""
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(ent.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		fdDir := fmt.Sprintf("/proc/%d/fd", pid)
+		fds, err := os.ReadDir(fdDir)
+		if err != nil {
+			continue
+		}
+		for _, fd := range fds {
+			link, err := os.Readlink(fdDir + "/" + fd.Name())
+			if err != nil || !strings.HasPrefix(link, "socket:[") || !strings.HasSuffix(link, "]") {
+				continue
+			}
+			inode := strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
+			if _, ok := inodes[inode]; ok {
+				commBytes, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+				comm := strings.TrimSpace(string(commBytes))
+				if comm == "" {
+					comm = "unknown"
+				}
+				return fmt.Sprintf("%s (PID %d)", comm, pid)
+			}
+		}
+	}
+	return ""
+}
+
 func (o *realOps) LookupUser(name string) (int, int, bool, error) {
 	entry, err := user.Lookup(name)
 	if err != nil {

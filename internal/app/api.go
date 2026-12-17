@@ -9,8 +9,9 @@ import (
 )
 
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	CaptchaToken string `json:"captcha_token"`
 }
 
 type loginSecondFactorRequest struct {
@@ -91,6 +92,45 @@ func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, rest string) 
 		h.handleTOTPDisable(w, r, session)
 	case rest == "security/recovery-codes/regenerate" && r.Method == http.MethodPost:
 		h.handleRegenerateRecoveryCodes(w, r, session, cookie.Value)
+	case rest == "dashboard/overview" && r.Method == http.MethodGet:
+		h.handleDashboardOverview(w, r)
+	case rest == "system/bbr" && r.Method == http.MethodPost:
+		h.handleSystemBBR(w, r)
+	case rest == "system/swap" && r.Method == http.MethodPost:
+		h.handleSystemSwap(w, r)
+	case strings.HasPrefix(rest, "services/"):
+		parts := strings.Split(strings.TrimPrefix(rest, "services/"), "/")
+		if len(parts) == 2 && parts[1] == "logs" && r.Method == http.MethodGet {
+			h.handleServiceLogs(w, r, parts[0])
+			return
+		}
+		if len(parts) == 2 && r.Method == http.MethodPost {
+			h.handleServiceAction(w, r, parts[0], parts[1])
+			return
+		}
+		writeAPIError(w, http.StatusNotFound, "not_found", "接口不存在")
+	case rest == "settings/account-entry" && r.Method == http.MethodGet:
+		h.handleAccountEntryGet(w, r, session)
+	case rest == "settings/account-entry" && r.Method == http.MethodPut:
+		h.handleAccountEntryPut(w, r, session)
+	case rest == "settings/security" && r.Method == http.MethodGet:
+		h.handleSecurityGet(w, r, session)
+	case rest == "settings/security" && r.Method == http.MethodPut:
+		h.handleSecurityPut(w, r, session)
+	case rest == "settings/security" && r.Method == http.MethodPost:
+		h.handleSecurityPost(w, r)
+	case rest == "settings/firewall" && r.Method == http.MethodGet:
+		h.handleFirewallGet(w, r)
+	case rest == "settings/firewall" && r.Method == http.MethodPost:
+		h.handleFirewallPost(w, r)
+	case rest == "settings/firewall" && r.Method == http.MethodDelete:
+		h.handleFirewallDelete(w, r)
+	case rest == "settings/smtp" && r.Method == http.MethodGet:
+		h.handleSMTPGet(w, r)
+	case rest == "settings/smtp" && r.Method == http.MethodPut:
+		h.handleSMTPPut(w, r)
+	case rest == "settings/smtp" && r.Method == http.MethodPost:
+		h.handleSMTPTest(w, r)
 	default:
 		if allowed, ok := allowedAPIMethod(rest); ok {
 			w.Header().Set("Allow", allowed)
@@ -103,11 +143,18 @@ func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, rest string) 
 
 func allowedAPIMethod(rest string) (string, bool) {
 	switch rest {
-	case "auth/context", "session":
+	case "auth/context", "session", "dashboard/overview":
 		return http.MethodGet, true
 	case "auth/login", "auth/totp", "auth/logout", "security/password", "security/totp/setup",
-		"security/totp/confirm", "security/totp/disable", "security/recovery-codes/regenerate":
+		"security/totp/confirm", "security/totp/disable", "security/recovery-codes/regenerate",
+		"system/bbr", "system/swap":
 		return http.MethodPost, true
+	case "settings/account-entry":
+		return "GET, PUT", true
+	case "settings/security", "settings/smtp":
+		return "GET, PUT, POST", true
+	case "settings/firewall":
+		return "GET, POST, DELETE", true
 	default:
 		return "", false
 	}
@@ -119,16 +166,22 @@ func (h *handler) handleAuthContext(w http.ResponseWriter, r *http.Request) {
 		h.writeServiceError(w, "issue pre-authentication CSRF token", err)
 		return
 	}
+	captcha, _ := h.svc.CaptchaInfo(r.Context())
 	h.setPreauthCookie(w, token, expires)
 	writeJSON(w, http.StatusOK, struct {
-		CSRFToken        string `json:"csrf_token"`
-		ExpiresInSeconds int    `json:"expires_in_seconds"`
-	}{CSRFToken: token, ExpiresInSeconds: expires})
+		CSRFToken        string                 `json:"csrf_token"`
+		ExpiresInSeconds int                    `json:"expires_in_seconds"`
+		Captcha          auth.PublicCaptchaInfo `json:"captcha"`
+	}{CSRFToken: token, ExpiresInSeconds: expires, Captcha: captcha})
 }
 
 func (h *handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var request loginRequest
 	if !decodeJSONBody(w, r, &request) {
+		return
+	}
+	if err := h.svc.VerifyLoginCaptcha(r.Context(), request.CaptchaToken, requestClientIP(r)); err != nil {
+		h.writeServiceError(w, "verify login captcha", err)
 		return
 	}
 	existingSession := ""

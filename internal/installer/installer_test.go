@@ -118,6 +118,13 @@ func (o *fakeOps) PortAvailable(port int) error {
 	return nil
 }
 
+func (o *fakeOps) PortOwner(port int) string {
+	if o.h.occupied[port] {
+		return "nginx (PID 4242)"
+	}
+	return ""
+}
+
 func (o *fakeOps) LookupUser(name string) (int, int, bool, error) {
 	uid, exists := o.h.users[name]
 	if !exists {

@@ -35,6 +35,7 @@ type Ops interface {
 	EUID() int
 	SystemdAvailable() bool
 	PortAvailable(port int) error
+	PortOwner(port int) string
 	LookupUser(name string) (uid int, gid int, exists bool, err error)
 	LookupGroup(name string) (gid int, exists bool, err error)
 	Chown(path string, uid int, gid int) error
@@ -59,6 +60,7 @@ type Options struct {
 	Out               io.Writer
 	Color             bool
 	AllowNonTTYSecret bool
+	AllowPort80InUse  bool
 	Ops               Ops
 	Runner            Runner
 

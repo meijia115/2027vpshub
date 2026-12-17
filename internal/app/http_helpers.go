@@ -25,11 +25,11 @@ const (
 )
 
 func (h *handler) apiCookiePath() string {
-	return h.entryPrefix + "/api"
+	return "/" + h.svc.EntryPath() + "/api"
 }
 
 func (h *handler) authCookiePath() string {
-	return h.entryPrefix + "/api/auth"
+	return "/" + h.svc.EntryPath() + "/api/auth"
 }
 
 func (h *handler) setCookie(w http.ResponseWriter, name, value, path string, maxAge int) {

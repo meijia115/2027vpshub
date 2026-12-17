@@ -55,6 +55,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	caddySHA := flags.String("caddy-sha256", "", "受签清单声明的 Caddy 归档 SHA-256")
 	caddySize := flags.Int64("caddy-size", 0, "受签清单声明的 Caddy 归档字节数")
 	caddyVersion := flags.String("caddy-version", "", "受签清单声明的 Caddy 版本标签")
+	allowPort80InUse := flags.Bool("allow-port-80-in-use", false, "测试用途：允许 TCP 80 已被占用时继续安装")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -80,6 +81,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Out:               stdout,
 		Color:             term.IsTerminal(int(os.Stdout.Fd())),
 		AllowNonTTYSecret: false,
+		AllowPort80InUse:  *allowPort80InUse,
 		XrayArchivePath:   *xrayArchive,
 		XrayFilename:      *xrayFilename,
 		XraySHA256:        *xraySHA,

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/meijia115/2027vpshub/internal/auth"
+	"github.com/meijia115/2027vpshub/internal/sysinfo"
 	"github.com/meijia115/2027vpshub/web"
 )
 
@@ -106,6 +107,25 @@ func Run(ctx context.Context, cfg Config, version string, logger *slog.Logger, r
 	if ready != nil {
 		ready <- listener.Addr()
 	}
+
+	// Background lightweight telemetry sampler keeps monthly outbound traffic
+	// accurate even while no browser tab is open on the dashboard.
+	go func() {
+		col := sysinfo.NewCollector()
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				col.Sample()
+				tCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				_, _ = col.UpdateAndReadTraffic(tCtx, service.DB(), time.Now())
+				cancel()
+			}
+		}
+	}()
 
 	select {
 	case err := <-serveErr:
