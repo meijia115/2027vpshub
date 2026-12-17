@@ -6,7 +6,7 @@
 
 M4 只补软件供应链：新仓库现在可以从两个官方上游现采 Xray-core 与 Caddy 的“发布时最新”正式版，与 `vpshub`、`vpshub-installer` 一起进入**同一份 Ed25519 签名清单**（4 个包、9 个资产），沿用原有 `SHA256SUMS`、GitHub Release 兜底、Alwaysdata 强制上传/回读、独立 `verify-primary`，不削弱任何原有步骤。本轮没有安装/启动 Xray/Caddy，也没有改安装器部署、Go 代码、前端或认证。
 
-- 审查分支：`m4-base-packages`；候选提交见文末“提交与 CI 记录”。
+- 审查分支：`m4-base-packages`；功能提交 `d6523a0a342fd8c5b3a23401fdfd6ed499079038`，测试与首版报告提交 `2fef508544c051796b12c525d5418e8e45c4fa8e`（只读 CI 运行针对该提交）。后续仅文档证据补充（提交信息含 `[skip ci]`，不改代码）。
 - 设计说明：[ADR-0005](adr/0005-m4-base-package-supply-chain.md)。
 - 真实上游 dry-run（采集时最新，不是写死版本）：Xray-core **`v26.11.9`**、Caddy **`v2.11.9`**；四个官方归档的 SHA-256 与上游 `.dgst` / `checksums.txt` 全部核对通过，结果见第 3 节。
 - 本地离线测试：Python 全量通过（新增采集器、合并、4 包流水线与 M4 版引导兼容用例），Node 验签/发布器测试通过；Go `gofmt`/`vet`/`test`、前端构建、`actionlint`、引导模板语法通过；完整 race、Linux RSS、真实安装 E2E 与真实上游 dry-run 由只读 CI 执行，结果见第 5 节。
@@ -47,7 +47,8 @@ M4 只补软件供应链：新仓库现在可以从两个官方上游现采 Xray
   python3 scripts/collect_upstream.py --out .work/upstream-dist \
     --plan .work/upstream-plan.json --report .work/upstream-report.json
   ```
-- 本地真实 dry-run 与只读 CI dry-run 结果/日志见下方“提交与 CI 记录”；版本是“采集时最新”，上游以后更新属于预期行为，不会影响已签名旧快照的可验证性。
+- 本地真实 dry-run：2026-12-17 09:05 UTC 左右（GitHub 匿名 API 配额重置后）执行上述命令 exit 0；成功解析到 `v26.11.9` / `v2.11.9`，四个归档的 GitHub API `digest`（sha256）、Xray `.dgst` 的 SHA2-256/SHA2-512、Caddy `checksums.txt` 的 SHA-512 均核对通过，输出字节/摘要与上表完全一致。
+- 只读 CI 真实 dry-run：`upstream-dry-run` 作业在 2026-12-17 08:55 UTC 成功执行同一采集命令（使用自动只读 token），并上传元数据报告 artifact `m4-upstream-dry-run-report`（1.46 KB，artifact digest `sha256:4a803dc5d11f8bcb17b20749a6c2bc136885a3a49d4483c9622502c000d5d87c`）；运行链接见第 5 节。版本是“采集时最新”，上游以后更新属于预期行为，不会影响已签名旧快照的可验证性。
 
 ## 4. 本地验证（Windows 开发机，2026-12-17）
 
@@ -68,7 +69,11 @@ M4 只补软件供应链：新仓库现在可以从两个官方上游现采 Xray
 
 ## 5. 只读 CI 结果
 
-- 提交/推送后补充：只读 `m2-checks.yml` 运行链接、各作业 conclusion、真实上游 dry-run 的作业日志或 artifact 摘要；并确认 `registry.yml` 未在该审查分支触发（无生产发布）。
+- 审查分支推送（`2fef508544c051796b12c525d5418e8e45c4fa8e`）触发只读 `m2-checks.yml`（M4 review checks）运行 **[50014581187](https://github.com/meijia115/2027vpshub/actions/runs/50014581187)**；页面显示 run 已完成，三个作业全部成功（无失败、取消或运行中作业）：
+  - `verify` — [job 154172379737](https://github.com/meijia115/2027vpshub/actions/runs/50014581187/job/154172379737)：Type-check and build frontend、Check Go formatting、Go vet、Go unit and HTTP integration tests、**Go race detector tests**、Python offline tests（53 项）、Node offline tests（31 项）、引导语法/渲染/M3 计划检查、静态 Linux 构建以及 **80 MiB RSS 门禁** 全部 success。
+  - `installer-linux-e2e` — [job 154173607524](https://github.com/meijia115/2027vpshub/actions/runs/50014581187/job/154173607524)：Ubuntu 24.04 临时机真实安装、systemd、HTTPS、登录与 2FA 测试 success。
+  - `upstream-dry-run` — [job 154173607452](https://github.com/meijia115/2027vpshub/actions/runs/50014581187/job/154173607452)：真实官方上游采集与摘要核验、元数据报告 artifact 上传均 success（不发布）。
+- 发布工作流未触发：`registry.yml` 页面最新仍是 M3 的运行 [50011063139](https://github.com/meijia115/2027vpshub/actions/runs/50011063139)（Run 4），没有 `m4-base-packages` 的运行记录；本轮没有读取生产 Secrets、没有调用 Alwaysdata FTPS、没有创建或上传任何 GitHub Release，线上主源仍为 `0.3.0-m3.4`。
 
 ## 6. 未做、限制与待评审点
 

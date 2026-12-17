@@ -201,6 +201,7 @@ M4 没有新增 Secrets，也没有向代码、日志、测试夹具、文档或
 - **M3 独立主源验收**：从 `https://guitu.alwaysdata.net/` 实际下载正式 `deps-manifest.json`、`deps-manifest.sig`、`SHA256SUMS`、`install.sh`、两个 `vpshub-installer` 与两个 `vpshub` 面板二进制；仅用 Node 内置 `crypto` 的独立验签与仓库 `verify_release.mjs` 均通过，5 个资产 SHA-256 与大小全部匹配，`SHA256SUMS` 7 条精确无多余且 GNU `sha256sum --strict -c` 全 OK；`install.sh` 内的版本、资产名、4 组大小/摘要、内置公钥和来源 URL 与签名清单/仓库公钥一致。完整哈希见 [M3 报告](docs/M3_TEST_REPORT.md)。
 - **M3 真机复验**：在清理后的 Debian 13 测试机运行本 README 的官方一条命令，确认默认只走 Alwaysdata 主源且未出现兜底询问；成功安装正式签名资产（`/opt/vpshub/vpshub` 的 SHA-256 与线上 amd64 资产一致），登录卡片正常、密码仅显示一次、systemd active/enabled、严格 `curl --cacert` 的 `/healthz` 返回版本 `0.3.0-m3.4`、管理员密码登录与 TOTP 绑定/二次验证成功；测后清理并确认 Apache2/SSH 仍 active、仅 22/80 端口监听。随机测试密码未写入报告。
 - **M3 上线验收结论：通过，可按已评审范围交付。** 本次发布未改签名密钥、Alwaysdata 强制步骤或 80 MiB 门禁；README/报告/ADR 等纯文档收尾提交不匹配 `registry.yml` 触发路径，不会再次发版。
+- **M4 审查中（2026-12-17，未合并、未发布）**：审查分支 `m4-base-packages`（功能提交 `d6523a0`、测试与首版报告 `2fef508`）推送后只触发只读 `m2-checks.yml` 运行 [50014581187](https://github.com/meijia115/2027vpshub/actions/runs/50014581187)，`verify`（含 Go race、Python 53 项、Node 31 项、80 MiB RSS 门禁）、`installer-linux-e2e` 与 `upstream-dry-run` 三个作业全部 success；`registry.yml` 未触发、未读取生产 Secrets、未触碰 Alwaysdata。真实上游 dry-run 采集到 Xray-core `v26.11.9`、Caddy `v2.11.9`，四个官方归档与上游摘要（及 GitHub API `digest`）全部核对通过；详情与 SHA-256 见 [M4 审查交付报告](docs/M4_REVIEW_REPORT.md)。等待项目负责人评审后再决定合并与正式发布；线上仍为 M3 `0.3.0-m3.4`。
 
 ## 工程决定与延伸阅读
 
