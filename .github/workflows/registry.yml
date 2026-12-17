@@ -209,13 +209,72 @@ jobs:
             exit 1
           fi
 
-      - name: Smoke-check host-runnable amd64 binary
+      - name: Smoke-test Linux amd64 and enforce 80 MiB idle RSS target
         if: matrix.arch == 'amd64'
         shell: bash
         run: |
           set -euo pipefail
           version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
-          "./dist/vpshub-${version}-linux-amd64" --version
+          output="dist/vpshub-${version}-linux-amd64"
+          "${output}" --version
+          log_file="$(mktemp)"
+          "${output}" --listen 127.0.0.1:18443 >/dev/null 2>"${log_file}" &
+          server_pid=$!
+          cleanup() {
+            if kill -0 "${server_pid}" 2>/dev/null; then
+              kill -TERM "${server_pid}" 2>/dev/null || true
+              wait "${server_pid}" 2>/dev/null || true
+            fi
+            rm -f "${log_file}"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 50); do
+            if curl --fail --silent --show-error --max-time 2 http://127.0.0.1:18443/healthz >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "${server_pid}" 2>/dev/null; then
+              cat "${log_file}"
+              echo "::error::Panel process exited before becoming ready"
+              exit 1
+            fi
+            sleep 0.2
+          done
+          if [[ "${ready}" -ne 1 ]]; then
+            cat "${log_file}"
+            echo "::error::Panel health endpoint did not become ready"
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:18443/ >/dev/null
+          sleep 2
+          grep -E '^(VmRSS|VmHWM):' "/proc/${server_pid}/status" | tee linux-rss.txt
+          rss_kib="$(awk '/^VmRSS:/ {print $2}' "/proc/${server_pid}/status")"
+          hwm_kib="$(awk '/^VmHWM:/ {print $2}' "/proc/${server_pid}/status")"
+          if [[ ! "${rss_kib}" =~ ^[0-9]+$ || ! "${hwm_kib}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not parse Linux RSS from /proc"
+            exit 1
+          fi
+          rss_mib="$(awk -v kib="${rss_kib}" 'BEGIN { printf "%.2f", kib / 1024 }')"
+          echo "LINUX_AMD64_IDLE_RSS_KIB=${rss_kib}"
+          echo "LINUX_AMD64_IDLE_RSS_MIB=${rss_mib}"
+          echo "LINUX_AMD64_PEAK_RSS_KIB=${hwm_kib}"
+          {
+            echo "### VPS Hub Linux amd64 idle memory"
+            echo ""
+            echo "- VmRSS: ${rss_kib} KiB (${rss_mib} MiB)"
+            echo "- VmHWM (peak): ${hwm_kib} KiB"
+            echo "- M1 target: at most 81920 KiB (80 MiB)"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if (( rss_kib > 81920 )); then
+            echo "::error::Idle RSS ${rss_kib} KiB exceeds the 80 MiB M1 target"
+            exit 1
+          fi
+          kill -TERM "${server_pid}"
+          wait "${server_pid}"
+          trap - EXIT
+          rm -f "${log_file}"
+          echo "LINUX_AMD64_GRACEFUL_STOP=passed"
 
       - name: Upload panel binary
         uses: actions/upload-artifact@v4
