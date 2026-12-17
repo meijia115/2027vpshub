@@ -18,6 +18,22 @@ const SNAPSHOT_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const UTC_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 const ALLOWED_POLICIES = new Set(["pinned", "latest", "semver"]);
 const ALLOWED_ARCHES = new Set(["amd64", "arm64", "noarch"]);
+const RELEASE_VERSION_RE =
+  /^v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+// M4 base software contract. The official upstream release tag is recorded as
+// the package version; both architectures must come from the same release.
+const BASE_PACKAGE_RULES = {
+  xray: {
+    repo: "XTLS/Xray-core",
+    upgrade: true,
+    filename: (version, arch) => `xray-${version}-linux-${arch}.zip`,
+  },
+  caddy: {
+    repo: "caddyserver/caddy",
+    upgrade: false,
+    filename: (version, arch) => `caddy-${version}-linux-${arch}.tar.gz`,
+  },
+};
 const CONTROL_FILES = new Set([
   "deps-manifest.json",
   "deps-manifest.sig",
@@ -70,6 +86,7 @@ export function validateManifest(manifest) {
   const filenames = new Set(CONTROL_FILES);
   let panel = null;
   let installer = null;
+  const basePackages = new Map();
   for (const [packageIndex, pkg] of manifest.packages.entries()) {
     const prefix = `packages[${packageIndex}]`;
     if (!isObject(pkg)) {
@@ -140,6 +157,8 @@ export function validateManifest(manifest) {
       panel = pkg;
     } else if (pkg.slug === "vpshub-installer") {
       installer = pkg;
+    } else if (pkg.slug in BASE_PACKAGE_RULES) {
+      basePackages.set(pkg.slug, pkg);
     }
   }
   if (!panel) {
@@ -171,10 +190,48 @@ export function validateManifest(manifest) {
       throw new Error(`manifest vpshub-installer ${arch} asset must be named ${expectedName}`);
     }
   }
+  for (const [slug, rule] of Object.entries(BASE_PACKAGE_RULES)) {
+    const pkg = basePackages.get(slug);
+    if (!pkg) {
+      throw new Error(`manifest is missing the ${slug} base package`);
+    }
+    if (pkg.repo !== rule.repo) {
+      throw new Error(`manifest ${slug} package must use the official repo ${rule.repo}`);
+    }
+    if (pkg.policy !== "latest") {
+      throw new Error(`manifest ${slug} package policy must be \"latest\"`);
+    }
+    if (pkg.upgrade !== rule.upgrade) {
+      throw new Error(`manifest ${slug} package must have upgrade: ${rule.upgrade}`);
+    }
+    if (typeof pkg.version !== "string" || !RELEASE_VERSION_RE.test(pkg.version)) {
+      throw new Error(`manifest ${slug} version must be a stable upstream release tag`);
+    }
+    const arches = Object.keys(pkg.assets);
+    if (
+      arches.length !== 2 ||
+      !("amd64" in pkg.assets) ||
+      !("arm64" in pkg.assets)
+    ) {
+      throw new Error(
+        `manifest ${slug} package must have exactly the amd64 and arm64 assets`,
+      );
+    }
+    for (const arch of ["amd64", "arm64"]) {
+      const expectedName = rule.filename(pkg.version, arch);
+      if (pkg.assets[arch].filename !== expectedName) {
+        throw new Error(`manifest ${slug} ${arch} asset must be named ${expectedName}`);
+      }
+    }
+  }
   return {
     assets,
     packageCount: manifest.packages.length,
     panelVersion: panel.version,
+    baseVersions: {
+      xray: basePackages.get("xray").version,
+      caddy: basePackages.get("caddy").version,
+    },
   };
 }
 
@@ -367,6 +424,9 @@ async function main() {
   console.log(`[verify-release] Ed25519 signature OK (${source})`);
   console.log(
     `[verify-release] vpshub ${summary.panelVersion}: ${summary.packageCount} package(s), ${summary.assets.length} asset(s) match SHA-256 and size`,
+  );
+  console.log(
+    `[verify-release] base packages: xray ${summary.baseVersions.xray}, caddy ${summary.baseVersions.caddy} (official repos, amd64/arm64, upgrade policy checked)`,
   );
 }
 

@@ -1,14 +1,15 @@
-name: M3 review checks (read-only)
+name: M4 review checks (read-only)
 
 on:
   push:
-    branches: [m2-auth-foundation, m3-installer]
+    branches: [m2-auth-foundation, m3-installer, m4-base-packages]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 # This workflow is a review gate only. It never reads release secrets and has no
-# step that can publish to GitHub Releases or Alwaysdata.
+# step that can publish to GitHub Releases or Alwaysdata. Its optional real
+# upstream dry-run uses only the automatic read-only GITHUB_TOKEN for public API GETs.
 permissions:
   contents: read
 
@@ -92,13 +93,13 @@ jobs:
           python3 scripts/ci_summarize_go_test.py .work/go-test-race.json
           exit "${test_status}"
 
-      - name: Python offline tests (registry, publisher, bootstrap)
+      - name: Python offline tests (registry, publisher, bootstrap, upstream collector)
         run: |
           set -euo pipefail
           python3 -m compileall -q scripts
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
-      - name: Node offline tests (signing, M3 release verifier)
+      - name: Node offline tests (signing, M4 multi-package release verifier)
         run: node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 
       - name: Check bootstrap syntax, rendering and M3 release plan
@@ -267,3 +268,66 @@ jobs:
       - name: Run ephemeral Ubuntu installer, systemd, HTTPS and login/2FA test
         shell: bash
         run: bash scripts/ci_linux_install_e2e.sh
+
+  upstream-dry-run:
+    name: Real upstream dry-run collection (read-only, no publishing)
+    needs: verify
+    # Run the real network collection once for the M4 review branch, or on a
+    # manual review dispatch. Pull-request synchronizations only run the offline jobs.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/m4-base-packages')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve, download and digest-verify current official Xray-core and Caddy releases
+        shell: bash
+        env:
+          # Built-in read-only API credential for public GitHub API calls; not a repository secret.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/collect_upstream.py --out .work/upstream-dist \
+            --plan .work/upstream-plan.json --report .work/upstream-report.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path(".work/upstream-report.json").read_text(encoding="utf-8"))
+          lines = ["### M4 real upstream dry-run (collection only; nothing published)", ""]
+          for package in report["packages"]:
+              lines.append(
+                  f"- **{package['slug']}** `{package['version']}` from "
+                  f"`{package['repo']}` (policy `{package['policy']}`, upgrade `{str(package['upgrade']).lower()}`)"
+              )
+              for arch, asset in package["assets"].items():
+                  lines.append(
+                      f"  - {arch}: `{asset['upstream_name']}` -> `{asset['filename']}`, "
+                      f"{asset['size']} bytes, SHA-256 `{asset['sha256']}`; "
+                      f"verified: {', '.join(asset['verified_digests'])}"
+                  )
+          summary = "\n".join(lines) + "\n"
+          print(summary)
+          Path(".work/upstream-summary.md").write_text(summary, encoding="utf-8")
+          PY
+          cat .work/upstream-summary.md >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload dry-run report (metadata only; not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: m4-upstream-dry-run-report
+          path: |
+            .work/upstream-report.json
+            .work/upstream-summary.md
+          if-no-files-found: error
+          retention-days: 14

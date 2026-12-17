@@ -196,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           output="dist/vpshub-${version}-linux-${GOARCH}"
           mkdir -p dist
@@ -213,7 +213,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           output="dist/vpshub-installer-${version}-linux-${GOARCH}"
           mkdir -p dist
@@ -231,7 +231,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
           output="dist/vpshub-${version}-linux-amd64"
           "${output}" --version
           log_file="$(mktemp)"
@@ -346,7 +346,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
           python3 scripts/render_install_bootstrap.py --dist dist --version "${version}" \
             --template scripts/install_bootstrap.sh.in \
             --public-key keys/registry_ed25519_public.pem --out dist/install.sh
@@ -356,15 +356,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
           python3 scripts/plan_panel.py --dist dist --version "${version}" \
             --snapshot-tag "${SNAPSHOT_TAG}" --out .work/plan.json
+
+      - name: Collect official Xray-core and Caddy latest releases
+        shell: bash
+        env:
+          # Built-in, short-lived read-only API credential; no repository secret is used here.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/collect_upstream.py --out dist \
+            --plan .work/upstream-plan.json --report .work/upstream-report.json
+
+      - name: Combine panel/installer and upstream plans for one signed manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/combine_plans.py --base .work/plan.json \
+            --extra .work/upstream-plan.json --out .work/release-plan.json
 
       - name: Finalize manifest from actual bytes on disk
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/finalize_manifest.py --dist dist --plan .work/plan.json \
+          python3 scripts/finalize_manifest.py --dist dist --plan .work/release-plan.json \
             --out dist/deps-manifest.json --sequence "$(date +%s)"
 
       - name: Sign exact manifest bytes with Ed25519
