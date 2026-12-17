@@ -196,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.2.0-m2.${GITHUB_RUN_NUMBER}"
+          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           output="dist/vpshub-${version}-linux-${GOARCH}"
           mkdir -p dist
@@ -209,12 +209,29 @@ jobs:
             exit 1
           fi
 
+      - name: Build stripped static installer binary for Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          output="dist/vpshub-installer-${version}-linux-${GOARCH}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -buildvcs=false \
+            -ldflags="-s -w -X github.com/meijia115/2027vpshub/internal/buildinfo.Version=${version} -X github.com/meijia115/2027vpshub/internal/buildinfo.Commit=${GITHUB_SHA} -X github.com/meijia115/2027vpshub/internal/buildinfo.BuiltAt=${built_at}" \
+            -o "${output}" ./cmd/vpshub-installer
+          file "${output}"
+          if ! file "${output}" | grep -q 'statically linked'; then
+            echo "::error::Installer binary is not statically linked"
+            exit 1
+          fi
+
       - name: Smoke-test Linux amd64 and enforce 80 MiB idle RSS target
         if: matrix.arch == 'amd64'
         shell: bash
         run: |
           set -euo pipefail
-          version="0.2.0-m2.${GITHUB_RUN_NUMBER}"
+          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
           output="dist/vpshub-${version}-linux-amd64"
           "${output}" --version
           log_file="$(mktemp)"
@@ -287,7 +304,7 @@ jobs:
           rm -rf "${smoke_root}"
           echo "LINUX_AMD64_GRACEFUL_STOP=passed"
 
-      - name: Upload panel binary
+      - name: Upload panel and installer binaries
         uses: actions/upload-artifact@v4
         with:
           name: vpshub-linux-${{ matrix.arch }}
@@ -318,18 +335,28 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Download both panel binaries
+      - name: Download all signed binary assets
         uses: actions/download-artifact@v4
         with:
           pattern: vpshub-linux-*
           path: dist
           merge-multiple: true
 
-      - name: Create vpshub release-plan fragment
+      - name: Render signed install bootstrap with release hashes
         shell: bash
         run: |
           set -euo pipefail
-          version="0.2.0-m2.${GITHUB_RUN_NUMBER}"
+          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
+          python3 scripts/render_install_bootstrap.py --dist dist --version "${version}" \
+            --template scripts/install_bootstrap.sh.in \
+            --public-key keys/registry_ed25519_public.pem --out dist/install.sh
+          bash -n dist/install.sh
+
+      - name: Create vpshub release plan (panel, installer and bootstrap)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.3.0-m3.${GITHUB_RUN_NUMBER}"
           python3 scripts/plan_panel.py --dist dist --version "${version}" \
             --snapshot-tag "${SNAPSHOT_TAG}" --out .work/plan.json
 

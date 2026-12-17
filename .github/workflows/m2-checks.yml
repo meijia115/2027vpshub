@@ -1,8 +1,8 @@
-name: M2 review checks (read-only)
+name: M3 review checks (read-only)
 
 on:
   push:
-    branches: [m2-auth-foundation]
+    branches: [m2-auth-foundation, m3-installer]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,12 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: m2-review-${{ github.ref }}
+  group: review-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Frontend, Go, M1 regressions and Linux RSS
+    name: Frontend, Go, offline tests and Linux RSS
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -92,14 +92,50 @@ jobs:
           python3 scripts/ci_summarize_go_test.py .work/go-test-race.json
           exit "${test_status}"
 
-      - name: M1 Python offline tests
+      - name: Python offline tests (registry, publisher, bootstrap)
         run: |
           set -euo pipefail
           python3 -m compileall -q scripts
           python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
-      - name: M1 Node offline tests
+      - name: Node offline tests (signing, M3 release verifier)
         run: node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
+
+      - name: Check bootstrap syntax, rendering and M3 release plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/install_bootstrap.sh.in
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "${tmp}"' EXIT
+          version="0.3.0-m3.ci"
+          for arch in amd64 arm64; do
+            printf '#!/bin/sh\nexit 0\n' > "${tmp}/vpshub-${version}-linux-${arch}"
+            cp "${tmp}/vpshub-${version}-linux-${arch}" "${tmp}/vpshub-installer-${version}-linux-${arch}"
+          done
+          python3 scripts/render_install_bootstrap.py --dist "${tmp}" --version "${version}" \
+            --template scripts/install_bootstrap.sh.in \
+            --public-key keys/registry_ed25519_public.pem --out "${tmp}/install.sh"
+          bash -n "${tmp}/install.sh"
+          python3 scripts/plan_panel.py --dist "${tmp}" --version "${version}" \
+            --snapshot-tag registry-v1 --out "${tmp}/plan.json"
+          python3 - "${tmp}/plan.json" <<'PY'
+          import json, sys
+          plan = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert [p["slug"] for p in plan["packages"]] == ["vpshub", "vpshub-installer"], plan
+          assert set(plan["packages"][0]["assets"]) == {"amd64", "arm64", "noarch"}
+          assert plan["packages"][0]["assets"]["noarch"]["filename"] == "install.sh"
+          assert set(plan["packages"][1]["assets"]) == {"amd64", "arm64"}
+          print("M3_PLAN_AND_BOOTSTRAP_RENDER=passed")
+          PY
+
+      - name: Upload built frontend for installer E2E job
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Build stripped static Linux binary for smoke and RSS check
         shell: bash
@@ -199,3 +235,35 @@ jobs:
           path: dist/vpshub-m2-ci-linux-amd64
           if-no-files-found: error
           retention-days: 3
+
+  installer-linux-e2e:
+    name: Ubuntu 24.04 real install, systemd, HTTPS and login/2FA
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download built frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Run ephemeral Ubuntu installer, systemd, HTTPS and login/2FA test
+        shell: bash
+        run: bash scripts/ci_linux_install_e2e.sh

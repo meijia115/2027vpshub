@@ -16,7 +16,7 @@ import {
   verifyDirectory,
 } from "../verify_release.mjs";
 
-async function makeFixture(t, { upgrade = true } = {}) {
+async function makeFixture(t, { upgrade = true, withInstaller = true, withBootstrap = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vpshub-release-test-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -33,6 +33,10 @@ async function makeFixture(t, { upgrade = true } = {}) {
       bytes: Buffer.from("ELF-arm64-test-payload-with-other-length"),
     },
   };
+  const bootstrap = { filename: "install.sh", bytes: Buffer.from("#!/usr/bin/env bash\necho test-bootstrap\n") };
+  if (withBootstrap) {
+    fs.writeFileSync(path.join(dir, bootstrap.filename), bootstrap.bytes);
+  }
   const manifestAssets = {};
   for (const [arch, asset] of Object.entries(assets)) {
     fs.writeFileSync(path.join(dir, asset.filename), asset.bytes);
@@ -41,6 +45,20 @@ async function makeFixture(t, { upgrade = true } = {}) {
       sha256: createHash("sha256").update(asset.bytes).digest("hex"),
       size: asset.bytes.length,
     };
+  }
+  if (withBootstrap) {
+    manifestAssets.noarch = {
+      filename: bootstrap.filename,
+      sha256: createHash("sha256").update(bootstrap.bytes).digest("hex"),
+      size: bootstrap.bytes.length,
+    };
+  }
+  const installerAssets = {};
+  for (const arch of ["amd64", "arm64"]) {
+    const bytes = Buffer.from(`ELF-installer-${arch}-payload`);
+    const filename = `vpshub-installer-${version}-linux-${arch}`;
+    installerAssets[arch] = { filename, bytes };
+    fs.writeFileSync(path.join(dir, filename), bytes);
   }
   const manifest = {
     schema_version: 1,
@@ -59,23 +77,52 @@ async function makeFixture(t, { upgrade = true } = {}) {
         synced_at: "2026-12-17T05:00:00Z",
         assets: manifestAssets,
       },
+      ...(withInstaller
+        ? [
+            {
+              slug: "vpshub-installer",
+              display_name: "VPS Hub Installer",
+              repo: "meijia115/2027vpshub",
+              version,
+              policy: "pinned",
+              upgrade: false,
+              synced_at: "2026-12-17T05:00:00Z",
+              assets: Object.fromEntries(
+                Object.entries(installerAssets).map(([arch, asset]) => [
+                  arch,
+                  {
+                    filename: asset.filename,
+                    sha256: createHash("sha256").update(asset.bytes).digest("hex"),
+                    size: asset.bytes.length,
+                  },
+                ]),
+              ),
+            },
+          ]
+        : []),
     ],
   };
   const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   const signatureBytes = Buffer.from(encodeSignatureFile(signBytes(manifestBytes, privateKey)));
   fs.writeFileSync(path.join(dir, "deps-manifest.json"), manifestBytes);
   fs.writeFileSync(path.join(dir, "deps-manifest.sig"), signatureBytes);
-  return { dir, publicKey, privateKey, publicPath, version, assets, manifest, manifestBytes, signatureBytes };
+  return {
+    dir, publicKey, privateKey, publicPath, version, assets, bootstrap, installerAssets,
+    manifest, manifestBytes, signatureBytes,
+  };
 }
 
-test("verifyDirectory checks the signed raw manifest and both architecture assets", async (t) => {
+test("verifyDirectory checks the signed raw manifest, bootstrap and all installer assets", async (t) => {
   const fixture = await makeFixture(t);
   const summary = await verifyDirectory(fixture.dir, fixture.publicPath);
   assert.equal(summary.panelVersion, fixture.version);
-  assert.equal(summary.packageCount, 1);
+  assert.equal(summary.packageCount, 2);
   assert.deepEqual(summary.assets.map((a) => a.filename), [
     fixture.assets.amd64.filename,
     fixture.assets.arm64.filename,
+    fixture.bootstrap.filename,
+    fixture.installerAssets.amd64.filename,
+    fixture.installerAssets.arm64.filename,
   ]);
 });
 
@@ -96,6 +143,12 @@ test("verifyDirectory rejects changed asset, changed manifest bytes, and disallo
   const badSig = await makeFixture(t);
   fs.writeFileSync(path.join(badSig.dir, "deps-manifest.sig"), `${Buffer.alloc(64).toString("base64")}\n`);
   await assert.rejects(verifyDirectory(badSig.dir, badSig.publicPath), /signature/);
+
+  const noInstaller = await makeFixture(t, { withInstaller: false });
+  await assert.rejects(verifyDirectory(noInstaller.dir, noInstaller.publicPath), /vpshub-installer/);
+
+  const noBootstrap = await makeFixture(t, { withBootstrap: false });
+  await assert.rejects(verifyDirectory(noBootstrap.dir, noBootstrap.publicPath), /install\.sh/);
 });
 
 test("verifyBaseURL downloads from loopback HTTP and verifies signature before trusting manifest", async (t) => {
@@ -105,6 +158,9 @@ test("verifyBaseURL downloads from loopback HTTP and verifies signature before t
     "deps-manifest.sig": fixture.signatureBytes,
     [fixture.assets.amd64.filename]: fixture.assets.amd64.bytes,
     [fixture.assets.arm64.filename]: fixture.assets.arm64.bytes,
+    [fixture.bootstrap.filename]: fixture.bootstrap.bytes,
+    [fixture.installerAssets.amd64.filename]: fixture.installerAssets.amd64.bytes,
+    [fixture.installerAssets.arm64.filename]: fixture.installerAssets.arm64.bytes,
   };
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -129,6 +185,9 @@ test("verifyBaseURL downloads from loopback HTTP and verifies signature before t
     "deps-manifest.sig",
     fixture.assets.amd64.filename,
     fixture.assets.arm64.filename,
+    fixture.bootstrap.filename,
+    fixture.installerAssets.amd64.filename,
+    fixture.installerAssets.arm64.filename,
   ]);
 
   // Same length, one changed byte: must fail the asset hash check.

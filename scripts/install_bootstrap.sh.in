@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# VPS Hub signed installer bootstrap (rendered by scripts/render_install_bootstrap.py).
+#
+# Trust boundary: this small bootstrap is delivered over HTTPS from the pinned
+# primary domain (or, only after explicit consent, the project's GitHub Release).
+# It contains the project Ed25519 public key and refuses to parse or execute
+# release content until the raw manifest signature has been verified. An
+# attacker who can replace this bootstrap itself before it runs is outside the
+# signature boundary; TLS/domain trust is the bootstrap's trust anchor.
+set -Eeuo pipefail
+umask 077
+
+readonly VPSHUB_VERSION='@@VERSION@@'
+readonly PRIMARY_BASE='@@PRIMARY_BASE_URL@@'
+readonly FALLBACK_BASE='@@FALLBACK_BASE_URL@@'
+readonly PANEL_AMD64_FILE='@@PANEL_AMD64_FILE@@'
+readonly PANEL_AMD64_SHA256='@@PANEL_AMD64_SHA256@@'
+readonly PANEL_AMD64_SIZE='@@PANEL_AMD64_SIZE@@'
+readonly PANEL_ARM64_FILE='@@PANEL_ARM64_FILE@@'
+readonly PANEL_ARM64_SHA256='@@PANEL_ARM64_SHA256@@'
+readonly PANEL_ARM64_SIZE='@@PANEL_ARM64_SIZE@@'
+readonly INSTALLER_AMD64_FILE='@@INSTALLER_AMD64_FILE@@'
+readonly INSTALLER_AMD64_SHA256='@@INSTALLER_AMD64_SHA256@@'
+readonly INSTALLER_AMD64_SIZE='@@INSTALLER_AMD64_SIZE@@'
+readonly INSTALLER_ARM64_FILE='@@INSTALLER_ARM64_FILE@@'
+readonly INSTALLER_ARM64_SHA256='@@INSTALLER_ARM64_SHA256@@'
+readonly INSTALLER_ARM64_SIZE='@@INSTALLER_ARM64_SIZE@@'
+
+read -r -d '' VPSHUB_PUBLIC_KEY_PEM <<'VPSHUB_PUBLIC_KEY_EOF' || true
+@@PUBLIC_KEY_PEM@@
+VPSHUB_PUBLIC_KEY_EOF
+
+WORK_DIR=''
+DOWNLOAD_ERROR=''
+FALLBACK_CONSENTED=0
+
+say() {
+    printf '%s\n' "$*" >&2
+}
+
+die() {
+    printf '安装已中止：%s\n' "$*" >&2
+    exit 1
+}
+
+cleanup() {
+    if [[ -n "${WORK_DIR}" && -d "${WORK_DIR}" ]]; then
+        rm -rf -- "${WORK_DIR}"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if (( $# > 0 )); then
+    if (( $# == 1 )) && [[ "$1" == '--fallback-consented' ]]; then
+        FALLBACK_CONSENTED=1
+    else
+        die "不支持的引导参数。请使用 README 中的官方一条命令；不要自行拼接下载地址。"
+    fi
+fi
+
+case "$(uname -m)" in
+    x86_64|amd64)
+        ARCH='amd64'
+        PANEL_FILE="${PANEL_AMD64_FILE}"
+        PANEL_SHA256="${PANEL_AMD64_SHA256}"
+        PANEL_SIZE="${PANEL_AMD64_SIZE}"
+        INSTALLER_FILE="${INSTALLER_AMD64_FILE}"
+        INSTALLER_SHA256="${INSTALLER_AMD64_SHA256}"
+        INSTALLER_SIZE="${INSTALLER_AMD64_SIZE}"
+        ;;
+    aarch64|arm64)
+        ARCH='arm64'
+        PANEL_FILE="${PANEL_ARM64_FILE}"
+        PANEL_SHA256="${PANEL_ARM64_SHA256}"
+        PANEL_SIZE="${PANEL_ARM64_SIZE}"
+        INSTALLER_FILE="${INSTALLER_ARM64_FILE}"
+        INSTALLER_SHA256="${INSTALLER_ARM64_SHA256}"
+        INSTALLER_SIZE="${INSTALLER_ARM64_SIZE}"
+        ;;
+    *)
+        die "不支持的 CPU 架构 $(uname -m)；仅支持 amd64（x86_64）与 arm64（aarch64）。"
+        ;;
+esac
+
+for tool in id curl openssl base64 sha256sum mktemp wc chmod tr; do
+    if ! command -v "${tool}" >/dev/null 2>&1; then
+        die "缺少必要工具 ${tool}。请先安装该工具后重试；引导脚本尚未下载或执行安装程序，也未改动系统。"
+    fi
+done
+if [[ "$(id -u)" != '0' ]]; then
+    die "需要 root 权限。请用 README 中带 sudo 的官方一条命令重新运行。"
+fi
+
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vpshub-bootstrap.XXXXXXXX")" || die "无法创建私有临时目录，安装已取消。"
+
+fetch_url() {
+    local destination="$1"
+    local url="$2"
+    local rc=0
+    DOWNLOAD_ERROR=''
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 1 \
+        --output "${destination}" -- "${url}" || rc=$?
+    if (( rc != 0 )); then
+        DOWNLOAD_ERROR="下载 ${url} 失败（curl 退出码 ${rc}；可能是网络超时、DNS、证书校验失败或站点暂时不可用）"
+        return 1
+    fi
+    return 0
+}
+
+security_fail() {
+    say "安全校验失败：$*"
+    say "已立即中止，没有执行任何下载到的程序，也不会尝试其他下载源。"
+}
+
+verify_signature() {
+    local dir="$1"
+    local pub="${dir}/vpshub-public.pem"
+    local sig="${dir}/deps-manifest.sig"
+    local sig_bin="${dir}/deps-manifest.sig.bin"
+    local sig_size=''
+    printf '%s\n' "${VPSHUB_PUBLIC_KEY_PEM}" > "${pub}" || { security_fail '无法写入临时公钥'; return 1; }
+    if ! base64 -d < "${sig}" > "${sig_bin}" 2>/dev/null; then
+        security_fail '清单签名文件不是有效的标准 Base64'
+        return 1
+    fi
+    sig_size="$(wc -c < "${sig_bin}")"
+    sig_size="${sig_size//[[:space:]]/}"
+    if [[ "${sig_size}" != '64' ]]; then
+        security_fail '清单签名解码后不是 64 字节 Ed25519 签名'
+        return 1
+    fi
+    if ! openssl pkeyutl -verify -pubin -inkey "${pub}" -rawin \
+        -in "${dir}/deps-manifest.json" -sigfile "${sig_bin}" >/dev/null 2>&1; then
+        security_fail 'deps-manifest.json 的 Ed25519 签名与本项目内置公钥不匹配'
+        return 1
+    fi
+    return 0
+}
+
+verify_manifest_declarations() {
+    local dir="$1"
+    local flat=''
+    local label='' file='' sha='' size='' expected=''
+    flat="$(tr '\n' ' ' < "${dir}/deps-manifest.json" | tr -s '[:space:]' ' ')" || {
+        security_fail '无法读取已验签的清单'
+        return 1
+    }
+    # The comparison below is only substring matching against an already
+    # signature-verified manifest. No value from the manifest is evaluated.
+    for spec in \
+        "面板程序|${PANEL_FILE}|${PANEL_SHA256}|${PANEL_SIZE}" \
+        "安装程序|${INSTALLER_FILE}|${INSTALLER_SHA256}|${INSTALLER_SIZE}"; do
+        IFS='|' read -r label file sha size <<< "${spec}"
+        expected="\"filename\": \"${file}\", \"sha256\": \"${sha}\", \"size\": ${size}"
+        case "${flat}" in
+            *"${expected}"*) ;;
+            *)
+                security_fail "已验签清单未声明预期的${label}文件名、大小与 SHA-256"
+                return 1
+                ;;
+        esac
+    done
+    return 0
+}
+
+file_size() {
+    local value=''
+    value="$(wc -c < "$1")"
+    printf '%s' "${value//[[:space:]]/}"
+}
+
+verify_asset() {
+    local path="$1" expected_sha="$2" expected_size="$3" label="$4"
+    local actual_sha='' actual_size='' ignored=''
+    if [[ ! -f "${path}" || -L "${path}" ]]; then
+        security_fail "${label}不是已下载的普通文件"
+        return 1
+    fi
+    read -r actual_sha ignored < <(sha256sum -- "${path}") || {
+        security_fail "无法计算${label}的 SHA-256"
+        return 1
+    }
+    actual_size="$(file_size "${path}")"
+    if [[ "${actual_sha}" != "${expected_sha}" || "${actual_size}" != "${expected_size}" ]]; then
+        security_fail "${label}的 SHA-256 或大小与已验签发布信息不一致（文件可能被篡改或下载不完整）"
+        return 1
+    fi
+    return 0
+}
+
+download_manifest_pair() {
+    local base="$1" dir="$2"
+    if ! mkdir -p "${dir}"; then
+        DOWNLOAD_ERROR='无法创建临时下载目录'
+        return 1
+    fi
+    fetch_url "${dir}/deps-manifest.json" "${base}deps-manifest.json" || return 1
+    fetch_url "${dir}/deps-manifest.sig" "${base}deps-manifest.sig" || return 1
+    return 0
+}
+
+download_assets() {
+    local base="$1" dir="$2"
+    fetch_url "${dir}/${INSTALLER_FILE}" "${base}${INSTALLER_FILE}" || return 1
+    fetch_url "${dir}/${PANEL_FILE}" "${base}${PANEL_FILE}" || return 1
+    return 0
+}
+
+# Return 0 on verified success, 10 on a network/download failure (fallback may
+# be offered after consent), and 20 on any signature/hash/size failure (abort;
+# never ask to try another source).
+acquire_verified_release() {
+    local base="$1" dir="$2"
+    download_manifest_pair "${base}" "${dir}" || return 10
+    verify_signature "${dir}" || return 20
+    verify_manifest_declarations "${dir}" || return 20
+    download_assets "${base}" "${dir}" || return 10
+    verify_asset "${dir}/${INSTALLER_FILE}" "${INSTALLER_SHA256}" "${INSTALLER_SIZE}" '安装程序' || return 20
+    verify_asset "${dir}/${PANEL_FILE}" "${PANEL_SHA256}" "${PANEL_SIZE}" '面板程序' || return 20
+    chmod 0700 "${dir}/${INSTALLER_FILE}" "${dir}/${PANEL_FILE}" || {
+        security_fail '无法把已验签文件设置为仅 root 可执行'
+        return 20
+    }
+    return 0
+}
+
+say "VPS Hub 安装引导：目标版本 ${VPSHUB_VERSION}（架构 ${ARCH}）。"
+say "默认只从 Alwaysdata 主源下载；任何内容都必须先通过内置公钥验签，再核对大小与 SHA-256。"
+
+ACTIVE_DIR=''
+if (( FALLBACK_CONSENTED == 1 )); then
+    say "已按你的明确同意使用 GitHub 兜底源（仍需验签、大小与 SHA-256 校验）。"
+    if acquire_verified_release "${FALLBACK_BASE}" "${WORK_DIR}/fallback"; then
+        ACTIVE_DIR="${WORK_DIR}/fallback"
+    else
+        rc=$?
+        if (( rc == 20 )); then
+            exit 1
+        fi
+        die "GitHub 兜底源下载失败：${DOWNLOAD_ERROR:-未知网络错误}。未执行任何下载到的程序。"
+    fi
+else
+    if acquire_verified_release "${PRIMARY_BASE}" "${WORK_DIR}/primary"; then
+        ACTIVE_DIR="${WORK_DIR}/primary"
+    else
+        rc=$?
+        if (( rc == 20 )); then
+            exit 1
+        fi
+        say "主源（Alwaysdata）下载失败：${DOWNLOAD_ERROR:-未知网络错误}"
+        say "按安全规则不会静默切源。改用本项目 GitHub Release 兜底源会访问第三个主机，仍会执行同样的验签与文件校验。"
+        printf '是否明确同意尝试 GitHub 兜底源？[y/N]（只有输入 y 或 yes 才同意）：' >&2
+        ANSWER=''
+        if ! IFS= read -r ANSWER; then
+            ANSWER=''
+        fi
+        case "${ANSWER,,}" in
+            y|yes|是) ;;
+            *)
+                say "你未同意切换下载源，已安全退出；没有执行任何下载到的安装程序。"
+                exit 1
+                ;;
+        esac
+        say "你已同意尝试 GitHub 兜底源；仍会先验签并核对大小与 SHA-256，任何校验失败都会立即中止。"
+        if acquire_verified_release "${FALLBACK_BASE}" "${WORK_DIR}/fallback"; then
+            ACTIVE_DIR="${WORK_DIR}/fallback"
+        else
+            rc=$?
+            if (( rc == 20 )); then
+                exit 1
+            fi
+            die "主源与 GitHub 兜底源（${FALLBACK_BASE}）都无法下载完整发布文件：${DOWNLOAD_ERROR:-未知网络错误}。未执行任何下载到的程序。"
+        fi
+    fi
+fi
+
+if [[ -z "${ACTIVE_DIR}" ]]; then
+    die "内部错误：没有可用的已验证发布目录。未执行任何安装程序。"
+fi
+
+chmod 0700 "${WORK_DIR}" || die "无法保护临时下载目录，安装已取消。"
+say "公钥验签、清单声明、文件大小与 SHA-256 全部通过。现在启动已验签的安装程序。"
+RC=0
+"${ACTIVE_DIR}/${INSTALLER_FILE}" install \
+    --binary "${ACTIVE_DIR}/${PANEL_FILE}" \
+    --binary-sha256 "${PANEL_SHA256}" \
+    --version "${VPSHUB_VERSION}" || RC=$?
+if (( RC != 0 )); then
+    say "安装程序失败（退出码 ${RC}）。安装程序会回滚它本次创建的内容；引导脚本现在清理临时下载文件。"
+    exit "${RC}"
+fi
+exit 0

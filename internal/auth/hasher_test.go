@@ -195,10 +195,15 @@ func TestPreauthTokenExpiryAndTamper(t *testing.T) {
 	if !env.svc.ValidatePreauthToken(token) {
 		t.Fatal("fresh pre-auth token failed validation")
 	}
-	tampered := token[:len(token)-1] + "A"
-	if tampered == token {
-		tampered = token[:len(token)-1] + "B"
+	// Changing the final base64url character can only alter unused padding
+	// bits and decode to the same bytes (Go's decoder accepts non-canonical
+	// trailing bits), making this tamper check flaky. Change the first
+	// character so the decoded token bytes are guaranteed to differ.
+	first := "A"
+	if token[0] == 'A' {
+		first = "B"
 	}
+	tampered := first + token[1:]
 	if env.svc.ValidatePreauthToken(tampered) {
 		t.Fatal("tampered pre-auth token validated")
 	}
