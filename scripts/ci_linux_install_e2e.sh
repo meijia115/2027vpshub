@@ -146,14 +146,23 @@ if [[ "${install_rc}" -ne 0 ]]; then
     fail "official bootstrap/installer chain exited with ${install_rc}"
 fi
 
-grep -Fq -- "https://" "${CONSOLE}" || fail "login card has no HTTPS URL"
-grep -Fq -- ":${PANEL_PORT}/${ENTRY}/" "${CONSOLE}" || fail "login card does not contain selected port and entry"
-grep -Fq -- "管理员用户名： ${USERNAME}" "${CONSOLE}" || fail "login card missing administrator username"
-grep -Fq -- "${PASSWORD}" "${CONSOLE}" || fail "login card missing generated/manual test password"
-[[ "$(grep -Fo -- "${PASSWORD}" "${CONSOLE}" | wc -l)" == 1 ]] || fail "test password appeared more than once in installer terminal output"
+PLAIN="${TMP}/install.console.txt"
+python3 - "${CONSOLE}" "${PLAIN}" <<'PY'
+import re
+import sys
+
+raw = open(sys.argv[1], "rb").read().decode("utf-8", "replace")
+plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw)
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(plain)
+PY
+grep -Fq -- "https://" "${PLAIN}" || fail "login card has no HTTPS URL"
+grep -Fq -- ":${PANEL_PORT}/${ENTRY}/" "${PLAIN}" || fail "login card does not contain selected port and entry"
+grep -Fq -- "管理员用户名： ${USERNAME}" "${PLAIN}" || fail "login card missing administrator username"
+grep -Fq -- "${PASSWORD}" "${PLAIN}" || fail "login card missing generated/manual test password"
+[[ "$(grep -Fo -- "${PASSWORD}" "${PLAIN}" | wc -l)" == 1 ]] || fail "test password appeared more than once in installer terminal output"
 for text in '自签证书说明' '继续前往' 'sudo systemctl status vpshub.service' 'sudo systemctl restart vpshub.service' \
     'curl -k https://<你的公网IP>:'"${PANEL_PORT}"'/healthz' '公网是否可访问尚未验证' '密码只显示一次'; do
-    grep -Fq -- "${text}" "${CONSOLE}" || fail "login card missing required text: ${text}"
+    grep -Fq -- "${text}" "${PLAIN}" || fail "login card missing required text: ${text}"
 done
 if grep -R -Fq -- "${PASSWORD}" /opt/vpshub /etc/vpshub /var/lib/vpshub 2>/dev/null; then
     fail "plaintext password was found in installed program/config/data files"

@@ -42,7 +42,7 @@ M3 只解决“干净 Linux VPS 一条命令安装面板本体，生成自签 HT
 | TLS | `/etc/vpshub` `0755 root:root`；`/etc/vpshub/tls` `0750 root:vpshub`；`server.crt` `0644 root:root`；`server.key` `0640 root:vpshub` |
 | systemd | `/etc/systemd/system/vpshub.service` `0644 root:root`，`vpshub.service` 开机自启、失败重启（`Restart=on-failure`、`RestartSec=5s`、300 秒最多 5 次） |
 
-交互：端口默认在 `20000–60999` 随机挑空闲，自填仅允许 `10000–65535` 且校验绑定；入口默认 24 位随机并复用 `auth.NormalizeEntryPath`；用户名默认 `admin` 并匹配 M2 规则；密码由 `crypto/rand` 生成 24 位并校验 M2 密码策略，手动密码不回显、二次确认。密码通过标准输入传给现有 `vpshub init --password-stdin`，绝不出现在命令行参数、环境变量、systemd 配置、持久化文件或日志中；只在成功后的终端登录卡片显示一次。安装程序本身不写入日志文件，失败错误只显示命令名称/退出码与脱敏 stderr。
+交互：端口默认在 `20000–60999` 随机挑空闲，自填仅允许 `10000–65535` 且校验绑定；入口默认 24 位随机并复用 `auth.NormalizeEntryPath`；用户名默认 `admin` 并匹配 M2 规则；密码由 `crypto/rand` 生成 24 位并校验 M2 密码策略，手动密码不回显、二次确认。Linux 终端在**打印密码提示之前**先关闭输入回显（保持 ICANON/ISIG，读完立即恢复），避免“先打印提示、后关回显”时粘贴或自动输入被终端驱动回显的竞态；非 Linux 开发平台才退回 `term.ReadPassword`。密码通过标准输入传给现有 `vpshub init --password-stdin`，绝不出现在命令行参数、环境变量、systemd 配置、持久化文件或日志中；只在成功后的终端登录卡片显示一次。安装程序本身不写入日志文件，失败错误只显示命令名称/退出码与脱敏 stderr。
 
 证书：安装时运行 `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 365`，SAN 覆盖 `127.0.0.1`、`localhost`、探测到的公网 IPv4 与本机非回环接口地址；参数为 ECDSA P-256、SHA-256、CA:FALSE、仅 digitalSignature/serverAuth。安装程序解析并核对证书有效期、用途、SAN 后才落位。不生成或监听 80/443/8443。
 

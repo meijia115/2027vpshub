@@ -592,6 +592,7 @@ func TestInstallSuccessLayoutCardAndNoSecretAtRest(t *testing.T) {
 		"ReadWritePaths=/var/lib/vpshub", "ReadOnlyPaths=/opt/vpshub /etc/vpshub",
 		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "SystemCallFilter=@system-service",
 		"MemoryMax=192M", "TasksMax=64", "LogRateLimitIntervalSec=30s", "LogRateLimitBurst=100",
+		"[Install]\nWantedBy=multi-user.target",
 		"ExecStart=/opt/vpshub/vpshub serve --data-dir /var/lib/vpshub --listen 0.0.0.0:23456 --tls-cert /etc/vpshub/tls/server.crt --tls-key /etc/vpshub/tls/server.key --shutdown-timeout 10s",
 	} {
 		if !strings.Contains(unit, want) {

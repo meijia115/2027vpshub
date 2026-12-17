@@ -439,8 +439,29 @@ func (i *Installer) readLine(prompt string) (string, error) {
 }
 
 func (i *Installer) readSecret(prompt string) (string, error) {
-	fmt.Fprint(i.opts.Out, prompt)
 	if file, ok := i.opts.In.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+		if restore, guardErr := disableTerminalEcho(int(file.Fd())); guardErr == nil {
+			// Disable echo before showing the prompt, so even input sent by a
+			// pty driver or paste immediately after the prompt cannot echo.
+			fmt.Fprint(i.opts.Out, prompt)
+			raw, readErr := i.readBytesLine(maxInputBytes)
+			fmt.Fprintln(i.opts.Out)
+			restoreErr := restore()
+			if readErr != nil {
+				clearBytes(raw)
+				if errors.Is(readErr, io.EOF) {
+					return "", errors.New("没有更多交互输入，安装已取消")
+				}
+				return "", errors.New("读取隐藏输入失败")
+			}
+			if restoreErr != nil {
+				clearBytes(raw)
+				return "", errors.New("恢复终端显示设置失败，安装已取消")
+			}
+			defer clearBytes(raw)
+			return string(raw), nil
+		}
+		fmt.Fprint(i.opts.Out, prompt)
 		raw, err := term.ReadPassword(int(file.Fd()))
 		fmt.Fprintln(i.opts.Out)
 		if err != nil {
@@ -452,6 +473,7 @@ func (i *Installer) readSecret(prompt string) (string, error) {
 	if !i.opts.AllowNonTTYSecret {
 		return "", errors.New("密码输入需要可交互终端；请通过 README 的一条命令在终端中运行，不要把密码放进命令行参数或管道")
 	}
+	fmt.Fprint(i.opts.Out, prompt)
 	raw, err := i.readBytesLine(maxInputBytes)
 	if err != nil {
 		if errors.Is(err, io.EOF) {
@@ -1277,5 +1299,8 @@ MemoryHigh=128M
 MemoryMax=192M
 TasksMax=64
 LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target
 `, port)
 }
