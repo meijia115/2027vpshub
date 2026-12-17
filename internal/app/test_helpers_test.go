@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/meijia115/2027vpshub/internal/auth"
+	"github.com/meijia115/2027vpshub/internal/sysinfo"
 )
 
 const (
@@ -62,8 +63,9 @@ func (b *syncBuffer) String() string {
 }
 
 type testPanelConfig struct {
-	secure bool
-	mutate func(*auth.SecurityPolicy)
+	secure   bool
+	mutate   func(*auth.SecurityPolicy)
+	overview overviewSource
 }
 
 type testPanel struct {
@@ -115,7 +117,11 @@ func newTestPanel(t *testing.T, configure func(*testPanelConfig)) *testPanel {
 	if err != nil {
 		t.Fatalf("auth.Open: %v", err)
 	}
-	handler, err := NewHandler("0.2.0-test", fixtureWebFS(), cfg.secure, logger, svc)
+	overview := cfg.overview
+	if overview == nil {
+		overview = sysinfo.NewHostCollector()
+	}
+	handler, err := newHandler("0.2.0-test", fixtureWebFS(), cfg.secure, logger, svc, overview)
 	if err != nil {
 		_ = svc.Close()
 		t.Fatalf("NewHandler: %v", err)

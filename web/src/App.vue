@@ -105,46 +105,49 @@ async function onSignedOut(message: string): Promise<void> {
 </script>
 
 <template>
-  <div class="page">
-    <header class="topbar">
-      <a class="brand" href="./" :aria-label="t.brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" role="presentation">
-            <path d="M5 7l11 19L27 7h-5.7L16 18.3 10.7 7z" fill="currentColor" />
-          </svg>
-        </span>
-        <span class="brand-name">{{ t.brand }}</span>
-      </a>
-      <span class="topbar-note">{{ t.eyebrow }}</span>
-    </header>
-
-    <main class="main" :class="{ 'main-wide': phase === 'panel' }">
-      <div v-if="phase === 'loading'" class="center-state" role="status" aria-live="polite">
-        <span class="loading-spinner" aria-hidden="true"></span>
-        <p>{{ t.common.loading }}</p>
-      </div>
-
-      <el-card v-else-if="phase === 'error'" class="auth-card" shadow="never">
-        <div class="auth-card-inner">
-          <span class="eyebrow">{{ t.eyebrow }}</span>
-          <h1>{{ t.common.loadFailed }}</h1>
-          <el-alert :title="startupError" type="error" :closable="false" show-icon />
-          <el-button type="primary" size="large" @click="bootstrap">{{ t.common.retry }}</el-button>
-        </div>
-      </el-card>
-
-      <LoginView v-else-if="phase === 'login'" :flash="flash" @authenticated="onAuthenticated" />
-
+  <div class="page" :class="{ 'page-shell': phase === 'panel' && session !== null }">
+    <template v-if="phase === 'panel' && session">
       <PanelView
-        v-else-if="phase === 'panel' && session"
         :session="session"
         :notice="panelNotice"
         @signed-out="onSignedOut"
         @session-changed="onSessionChanged"
         @activity="onActivity"
       />
-    </main>
+    </template>
 
-    <footer class="footer">{{ t.footer }}</footer>
+    <template v-else>
+      <header class="topbar">
+        <a class="brand" href="./" :aria-label="t.brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" role="presentation">
+              <path d="M5 7l11 19L27 7h-5.7L16 18.3 10.7 7z" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="brand-name">{{ t.brand }}</span>
+        </a>
+        <span class="topbar-note">{{ t.eyebrow }}</span>
+      </header>
+
+      <main class="main">
+        <div v-if="phase === 'loading'" class="center-state" role="status" aria-live="polite">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <p>{{ t.common.loading }}</p>
+        </div>
+
+        <el-card v-else-if="phase === 'error'" class="auth-card" shadow="never">
+          <div class="auth-card-inner">
+            <span class="eyebrow">{{ t.eyebrow }}</span>
+            <h1>{{ t.common.loadFailed }}</h1>
+            <el-alert :title="startupError" type="error" :closable="false" show-icon />
+            <el-button type="primary" size="large" @click="bootstrap">{{ t.common.retry }}</el-button>
+          </div>
+        </el-card>
+
+        <LoginView v-else-if="phase === 'login'" :flash="flash" @authenticated="onAuthenticated" />
+      </main>
+
+      <footer class="footer">{{ t.footer }}</footer>
+    </template>
   </div>
 </template>

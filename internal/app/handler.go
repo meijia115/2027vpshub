@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/meijia115/2027vpshub/internal/auth"
+	"github.com/meijia115/2027vpshub/internal/sysinfo"
 )
 
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -26,6 +27,7 @@ type handler struct {
 	secure      bool
 	logger      *slog.Logger
 	svc         *auth.Service
+	overview    overviewSource
 	entry       string
 	entryPrefix string
 }
@@ -34,8 +36,15 @@ type handler struct {
 // one configured entry path whose UI and API share a strict same-origin/CSRF
 // policy. No default admin route or unauthenticated management endpoint exists.
 func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger, svc *auth.Service) (http.Handler, error) {
+	return newHandler(version, webFS, secure, logger, svc, sysinfo.NewHostCollector())
+}
+
+func newHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger, svc *auth.Service, overview overviewSource) (http.Handler, error) {
 	if svc == nil {
 		return nil, errors.New("authentication service is required")
+	}
+	if overview == nil {
+		return nil, errors.New("overview data source is required")
 	}
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -60,6 +69,7 @@ func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger, s
 		secure:      secure,
 		logger:      logger,
 		svc:         svc,
+		overview:    overview,
 		entry:       entry,
 		entryPrefix: "/" + entry,
 	}
@@ -230,7 +240,7 @@ func (h *handler) safeLogPath(path string) string {
 		return "/{entry}/"
 	}
 	switch rest {
-	case "/api/auth/context", "/api/auth/login", "/api/auth/totp", "/api/auth/logout", "/api/session",
+	case "/api/auth/context", "/api/auth/login", "/api/auth/totp", "/api/auth/logout", "/api/session", "/api/overview",
 		"/api/security/password", "/api/security/totp/setup", "/api/security/totp/confirm",
 		"/api/security/totp/disable", "/api/security/recovery-codes/regenerate":
 		return "/{entry}" + rest

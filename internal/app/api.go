@@ -79,6 +79,8 @@ func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, rest string) 
 	switch {
 	case rest == "session" && r.Method == http.MethodGet:
 		h.handleSession(w, r, session)
+	case rest == "overview" && r.Method == http.MethodGet:
+		h.handleOverview(w, r)
 	case rest == "auth/logout" && r.Method == http.MethodPost:
 		h.handleLogout(w, r, session, cookie.Value)
 	case rest == "security/password" && r.Method == http.MethodPost:
@@ -103,7 +105,7 @@ func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, rest string) 
 
 func allowedAPIMethod(rest string) (string, bool) {
 	switch rest {
-	case "auth/context", "session":
+	case "auth/context", "session", "overview":
 		return http.MethodGet, true
 	case "auth/login", "auth/totp", "auth/logout", "security/password", "security/totp/setup",
 		"security/totp/confirm", "security/totp/disable", "security/recovery-codes/regenerate":

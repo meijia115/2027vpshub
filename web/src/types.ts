@@ -50,3 +50,75 @@ export interface RecoveryCodesResponse {
   ok: boolean
   recovery_codes: string[]
 }
+
+export type MetricState = 'ok' | 'warning' | 'danger' | 'sampling' | 'unavailable'
+export type SwapState = 'ok' | 'missing' | 'unavailable'
+export type PublicIPState = 'disabled' | 'ok' | 'unavailable'
+
+export interface CPUOverview {
+  state: MetricState
+  percent: number | null
+  cores: number
+  load_1: number | null
+  load_5: number | null
+  load_15: number | null
+}
+
+export interface SwapOverview {
+  state: SwapState
+  total_bytes: number
+  used_bytes: number
+  percent: number
+}
+
+export interface MemoryOverview {
+  state: MetricState
+  total_bytes: number
+  used_bytes: number
+  available_bytes: number
+  percent: number | null
+  high_usage: boolean
+  swap: SwapOverview
+}
+
+export interface DiskOverview {
+  mount: string
+  state: MetricState
+  total_bytes: number
+  used_bytes: number
+  available_bytes: number
+  percent: number | null
+}
+
+export interface NetworkOverview {
+  state: MetricState
+  rx_bytes_per_second: number | null
+  tx_bytes_per_second: number | null
+  sampled_at: string | null
+}
+
+export interface SystemOverview {
+  state: MetricState
+  architecture: string
+  uptime_seconds: number | null
+}
+
+export interface PublicIPOverview {
+  state: PublicIPState
+  address: string | null
+}
+
+/**
+ * Read-only payload returned by the authenticated overview endpoint. Optional
+ * metrics use null so "not sampled" is distinct from a real zero.
+ */
+export interface OverviewSnapshot {
+  generated_at: string
+  refresh_after_seconds: number
+  cpu: CPUOverview
+  memory: MemoryOverview
+  disks: DiskOverview[]
+  network: NetworkOverview
+  system: SystemOverview
+  public_ip: PublicIPOverview
+}

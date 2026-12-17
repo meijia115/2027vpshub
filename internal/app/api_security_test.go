@@ -131,13 +131,13 @@ func TestEntryPathBypassAttemptsAndAnonymousProtectedAPIs(t *testing.T) {
 	}
 	// Only auth/context is public under the entry's API prefix. Every other
 	// path, known or unknown, rejects an unauthenticated caller first.
-	public := []string{"session", "auth/logout", "auth/login", "auth/totp", "security/password",
+	public := []string{"session", "overview", "auth/logout", "auth/login", "auth/totp", "security/password",
 		"security/totp/setup", "security/totp/confirm", "security/totp/disable",
 		"security/recovery-codes/regenerate", "does-not-exist"}
 	for _, rest := range public {
 		method := http.MethodPost
 		path := panel.prefix + "/api/" + rest
-		if rest == "session" {
+		if rest == "session" || rest == "overview" {
 			method = http.MethodGet
 		}
 		if rest == "auth/login" || rest == "auth/totp" {

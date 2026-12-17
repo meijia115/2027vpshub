@@ -196,6 +196,7 @@ func TestSafeLogPathNeverIncludesEntryOrUnknownPath(t *testing.T) {
 		"/assets/index-abc.js":                   "/assets/{asset}",
 		"/" + testPanelEntry + "/":               "/{entry}/",
 		"/" + testPanelEntry + "/api/auth/login": "/{entry}/api/auth/login",
+		"/" + testPanelEntry + "/api/overview":   "/{entry}/api/overview",
 		"/" + testPanelEntry + "/api/security/password":      "/{entry}/api/security/password",
 		"/" + testPanelEntry + "/api/session/unknown-secret": "/{entry}/api/{other}",
 		"/" + testPanelEntry + "/some-secret-page":           "/{entry}/{other}",

@@ -3,6 +3,7 @@ import type {
   AuthContext,
   LoginResponse,
   OkResponse,
+  OverviewSnapshot,
   RecoveryCodesResponse,
   ReloginResponse,
   SecondFactorResponse,
@@ -156,6 +157,12 @@ export async function logout(): Promise<OkResponse> {
   const result = await authenticatedRequest<OkResponse>('auth/logout', 'POST', {})
   sessionCsrf = null
   return result
+}
+
+// Read-only: the existing session cookie authenticates this GET; no session
+// CSRF header is required for safe methods and no request body is sent.
+export async function getOverview(): Promise<OverviewSnapshot> {
+  return authenticatedRequest<OverviewSnapshot>('overview', 'GET')
 }
 
 export async function changePassword(currentPassword: string, newPassword: string): Promise<ReloginResponse> {
