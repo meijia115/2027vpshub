@@ -69,17 +69,24 @@ type userConfig struct {
 }
 
 type installState struct {
-	userCreated     bool
-	optDirCreated   bool
-	binaryInstalled bool
-	etcDirCreated   bool
-	tlsDirCreated   bool
-	dataDirCreated  bool
-	unitInstalled   bool
-	unitEnabled     bool
-	serviceStarted  bool
-	xray            runtimeState
-	caddy           runtimeState
+	userCreated         bool
+	optDirCreated       bool
+	binaryInstalled     bool
+	etcDirCreated       bool
+	tlsDirCreated       bool
+	dataDirCreated      bool
+	runDirCreated       bool
+	unitInstalled       bool
+	unitEnabled         bool
+	serviceStarted      bool
+	ctlUnitInstalled    bool
+	ctlSocketInstalled  bool
+	ctlServiceInstalled bool
+	ctlSocketEnabled    bool
+	ctlSocketStarted    bool
+	cliInstalled        []string
+	xray                runtimeState
+	caddy               runtimeState
 }
 
 type installResult struct {
@@ -139,7 +146,17 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 	if ctx == nil {
 		return errors.New("安装上下文无效")
 	}
-	if err := i.preflight(ctx); err != nil {
+	if err := i.preflightEnv(ctx); err != nil {
+		return err
+	}
+	handled, err := i.handleExistingInstall(ctx)
+	if err != nil {
+		return err
+	}
+	if handled {
+		return nil
+	}
+	if err := i.preflightPorts(); err != nil {
 		return err
 	}
 	cfg, err := i.collectConfig(ctx)
@@ -212,6 +229,12 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 	if err := i.installUnit(ctx, cfg.port, state); err != nil {
 		return err
 	}
+	if err := i.installCtlUnits(ctx, state); err != nil {
+		return err
+	}
+	if err := i.installCLIWrappers(state); err != nil {
+		return err
+	}
 	xrayGID, err := i.createRuntimeUser(ctx, xrayServiceName, &state.xray.userCreated)
 	if err != nil {
 		return err
@@ -227,6 +250,9 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 		return err
 	}
 	if err := i.startAndWaitHealthy(ctx, cfg.port, certPEM, state); err != nil {
+		return err
+	}
+	if err := i.startCtlSocket(ctx, state); err != nil {
 		return err
 	}
 	if err := i.startAndVerifyRuntime(ctx, archiveXray, &state.xray); err != nil {
@@ -254,7 +280,7 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 	return nil
 }
 
-func (i *Installer) preflight(ctx context.Context) error {
+func (i *Installer) preflightEnv(ctx context.Context) error {
 	if i.ops.GOOS() != "linux" {
 		return errors.New("仅支持 Linux 目标机；当前系统不是 Linux，安装已中止")
 	}
@@ -280,20 +306,26 @@ func (i *Installer) preflight(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("无法识别系统版本（%v）；仅支持 Debian 12+、Ubuntu 24.04+", err)
 	}
-	if err := checkDistro(id, version); err != nil {
-		return err
-	}
-	if err := i.checkExisting(); err != nil {
-		return err
-	}
+	return checkDistro(id, version)
+}
+
+func (i *Installer) preflightPorts() error {
 	for _, reserved := range []struct {
 		port int
 		role string
 	}{
+		{80, "Go HTTP 引导入口与 ACME 验证需要独占 TCP 80"},
 		{443, "Xray 需要独占 TCP 443"},
 		{8443, "Caddy 需要独占本机回环 8443"},
 	} {
+		if reserved.port == 80 && i.opts.AllowPort80InUse {
+			continue
+		}
 		if err := i.ops.PortAvailable(reserved.port); err != nil {
+			owner := i.ops.PortOwner(reserved.port)
+			if owner != "" {
+				return fmt.Errorf("端口 %d 已被进程 %s 占用（%s）；请先停止冲突服务后重试，安装器未改动系统", reserved.port, owner, reserved.role)
+			}
 			return fmt.Errorf("端口 %d 已被其他程序占用或当前无法绑定（%s）；请先停止冲突服务后重试，安装器未改动系统", reserved.port, reserved.role)
 		}
 	}
@@ -595,7 +627,11 @@ func (i *Installer) collectConfig(ctx context.Context) (userConfig, error) {
 			continue
 		}
 		if err := i.ops.PortAvailable(port); err != nil {
-			fmt.Fprintf(i.opts.Out, "端口 %d 已被其他程序占用或当前无法绑定，请换一个。\n", port)
+			if owner := i.ops.PortOwner(port); owner != "" {
+				fmt.Fprintf(i.opts.Out, "端口 %d 已被其他程序占用（%s），请换一个。\n", port, owner)
+			} else {
+				fmt.Fprintf(i.opts.Out, "端口 %d 已被其他程序占用或当前无法绑定，请换一个。\n", port)
+			}
 			continue
 		}
 		cfg.port = port
@@ -1178,6 +1214,8 @@ func (i *Installer) rollback(state *installState) error {
 	}{
 		{caddyUnitName, caddyUnitPath, state.caddy.unitInstalled, state.caddy.unitEnabled, state.caddy.serviceStarted},
 		{xrayUnitName, xrayUnitPath, state.xray.unitInstalled, state.xray.unitEnabled, state.xray.serviceStarted},
+		{ctlSocketName, ctlSocketPath, state.ctlSocketInstalled, state.ctlSocketEnabled, state.ctlSocketStarted},
+		{ctlUnitName, ctlUnitPath, state.ctlServiceInstalled, false, false},
 		{unitName, unitPath, state.unitInstalled, state.unitEnabled, state.serviceStarted},
 	}
 	for _, service := range services {
@@ -1204,6 +1242,12 @@ func (i *Installer) rollback(state *installState) error {
 	}
 	i.rollbackRuntimeFiles(archiveCaddy, &state.caddy, add)
 	i.rollbackRuntimeFiles(archiveXray, &state.xray, add)
+	for _, cliPath := range state.cliInstalled {
+		add("删除本次安装的快捷命令 "+filepath.Base(cliPath), os.Remove(cliPath))
+	}
+	if state.runDirCreated {
+		add("删除本次新建的运行目录", os.RemoveAll(i.hostPath(runDir)))
+	}
 	if state.dataDirCreated {
 		add("删除本次新建的数据目录", os.RemoveAll(i.hostPath(dataDir)))
 	}
@@ -1319,9 +1363,11 @@ func (i *Installer) printLoginCard(result *installResult) {
 		fmt.Fprintln(out, "  未能自动确认公网 IP：地址栏中的主机名可能需替换为云服务器控制台显示的公网 IP；这不影响面板本机运行。")
 	}
 	fmt.Fprintln(out, thin)
-	fmt.Fprintln(out, "  常用管理命令：")
+	fmt.Fprintln(out, "  常用管理命令（快捷命令已安装至 /usr/local/bin/）：")
+	fmt.Fprintln(out, "    sudo vps_info  |  sudo vps_restart  |  sudo vps_reset  |  sudo vps_update  |  sudo vps_openip")
 	fmt.Fprintln(out, "    sudo systemctl status vpshub.service")
 	fmt.Fprintln(out, "    sudo systemctl restart vpshub.service")
+	fmt.Fprintln(out, "    sudo systemctl status vpshub-ctl.socket")
 	fmt.Fprintln(out, "    sudo systemctl status xray.service")
 	fmt.Fprintln(out, "    sudo systemctl status caddy.service")
 	fmt.Fprintln(out, "    sudo journalctl -u vpshub.service -n 50 --no-pager")
@@ -1343,8 +1389,8 @@ func unitContent(port int) string {
 [Unit]
 Description=VPS Hub 面板（自签 HTTPS）
 Documentation=https://github.com/meijia115/2027vpshub
-After=network-online.target
-Wants=network-online.target
+After=network-online.target vpshub-ctl.socket
+Wants=network-online.target vpshub-ctl.socket
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -1379,7 +1425,6 @@ ProtectControlGroups=true
 ProtectClock=true
 ProtectHostname=true
 ProtectProc=invisible
-ProcSubset=pid
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 LockPersonality=true
@@ -1391,7 +1436,8 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 ReadOnlyPaths=/opt/vpshub /etc/vpshub
-ReadWritePaths=/var/lib/vpshub
+ReadWritePaths=/var/lib/vpshub /run/vpshub
+OOMScoreAdjust=-400
 
 # Bounded resource use for a small VPS.
 MemoryHigh=128M

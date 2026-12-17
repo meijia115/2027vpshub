@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,13 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Support busybox-style invocation when invoked via /usr/local/bin/vps_*.
+	if len(os.Args) > 0 {
+		base := strings.ToLower(filepath.Base(os.Args[0]))
+		if strings.HasPrefix(base, "vps_") {
+			return runCLI(append([]string{base}, args...), stdin, stdout, stderr)
+		}
+	}
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 2
@@ -47,6 +55,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runInit(args[1:], stdin, stdout, stderr)
 	case "serve":
 		return runServe(args[1:], stderr)
+	case "ctl-rpc":
+		return runCTLRPC(args[1:], stderr)
+	case "cli":
+		return runCLI(args[1:], stdin, stdout, stderr)
 	default:
 		// Preserve the M1 flag-only invocation (`vpshub --listen ...`) for
 		// scripts, but require --data-dir and an explicit prior `vpshub init`.
@@ -62,8 +74,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "VPS Hub 面板（M2 管理员登录与安全基座）")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "用法：")
-	fmt.Fprintln(w, "  vpshub init  --data-dir <新目录> [选项]     初始化管理员与安全状态（只允许本机终端）")
-	fmt.Fprintln(w, "  vpshub serve --data-dir <目录> [选项]       启动已初始化的面板")
+	fmt.Fprintln(w, "  vpshub init    --data-dir <新目录> [选项]   初始化管理员与安全状态（只允许本机终端）")
+	fmt.Fprintln(w, "  vpshub serve   --data-dir <目录> [选项]     启动已初始化的面板")
+	fmt.Fprintln(w, "  vpshub cli     <子命令>                     快捷运维命令（info/restart/reset/update/uninstall/openip）")
+	fmt.Fprintln(w, "  vpshub ctl-rpc                              按需特权控制 RPC（由 systemd socket 启动）")
 	fmt.Fprintln(w, "  vpshub version                              显示版本")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "初始管理员命令不会设置默认密码；交互运行时密码输入不回显。")

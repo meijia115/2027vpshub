@@ -33,6 +33,15 @@ const (
 	EventRecoveryCodesRegenerated EventType = "security.recovery_codes.regenerated"
 	EventRecoveryCodesRegenFailed EventType = "security.recovery_codes.regenerate_failed"
 	EventTOTPEmergencyReset       EventType = "security.totp.emergency_reset"
+	EventUsernameChanged          EventType = "account.username_changed"
+	EventEntryChanged             EventType = "account.entry_changed"
+	EventPolicyUpdated            EventType = "security.policy_updated"
+	EventCaptchaUpdated           EventType = "security.captcha_updated"
+	EventCaptchaFailed            EventType = "auth.captcha_failed"
+	EventOpenIPEnabled            EventType = "panel.openip.enabled"
+	EventOpenIPDisabled           EventType = "panel.openip.disabled"
+	EventFirewallUpdated          EventType = "system.firewall.updated"
+	EventServiceCrash             EventType = "system.service.crash"
 )
 
 const maxRetainedAuditEvents = 10000
@@ -107,7 +116,10 @@ func (s *Service) emitAudit(ctx context.Context, event AuditEvent) {
 		source = source[:16]
 	}
 	s.logger.Info("security audit", "event", string(event.Type), "user_id", event.UserID, "source", source)
-	for _, sink := range s.sinks {
+	s.mu.RLock()
+	sinks := append([]AlertSink(nil), s.sinks...)
+	s.mu.RUnlock()
+	for _, sink := range sinks {
 		if sink == nil {
 			continue
 		}
