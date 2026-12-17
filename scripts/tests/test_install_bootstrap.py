@@ -272,6 +272,47 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("公钥验签、清单声明、文件大小与 SHA-256 全部通过", result.stderr)
         self.assertEqual(list((case / "tmp").iterdir()), [], "bootstrap must remove its temporary downloads")
 
+    def test_m4_four_package_manifest_still_runs_m3_bootstrap_as_before(self) -> None:
+        case, bootstrap, values = self.make_case()
+        manifest = json.loads(self.manifest_bytes(values))
+        for slug, display_name, repo, version, upgrade, extension in (
+            ("xray", "Xray-core", "XTLS/Xray-core", "v26.11.9", True, ".zip"),
+            ("caddy", "Caddy Web Server", "caddyserver/caddy", "v2.11.9", False, ".tar.gz"),
+        ):
+            manifest["packages"].append(
+                {
+                    "slug": slug,
+                    "display_name": display_name,
+                    "repo": repo,
+                    "version": version,
+                    "policy": "latest",
+                    "upgrade": upgrade,
+                    "synced_at": STAMP,
+                    "assets": {
+                        arch: {
+                            "filename": f"{slug}-{version}-linux-{arch}{extension}",
+                            "sha256": "1" * 64,
+                            "size": 123,
+                        }
+                        for arch in ("amd64", "arm64")
+                    },
+                }
+            )
+        raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        self.populate_release(case, values, "primary", manifest=raw)
+        result = self.run_bootstrap(case, bootstrap)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.curl_log(case),
+            [
+                PRIMARY + "deps-manifest.json",
+                PRIMARY + "deps-manifest.sig",
+                PRIMARY + values["INSTALLER_AMD64_FILE"],
+                PRIMARY + values["PANEL_AMD64_FILE"],
+            ],
+        )
+        self.assertIn("--binary-sha256 " + values["PANEL_AMD64_SHA256"], self.installer_log(case))
+
     def test_primary_download_failure_requires_explicit_consent(self) -> None:
         for answer in ("n\n", "\n", "", "yes please\n"):
             with self.subTest(answer=answer):
