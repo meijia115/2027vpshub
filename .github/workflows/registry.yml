@@ -1,0 +1,331 @@
+name: Build signed registry snapshot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/registry.yml"
+      - "cmd/**"
+      - "internal/**"
+      - "keys/**"
+      - "web/**"
+      - "scripts/**"
+      - "go.mod"
+
+# The workflow token is read-only unless a publish job explicitly needs more.
+permissions:
+  contents: read
+
+# A second publish waits for the active one. Never cancel a release midway.
+concurrency:
+  group: 2027vpshub-registry-publish
+  cancel-in-progress: false
+
+env:
+  SNAPSHOT_TAG: registry-v1
+
+jobs:
+  preflight:
+    name: Preflight secrets and publisher configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Require all mandatory release secrets
+        shell: bash
+        env:
+          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+          ALWAYSDATA_FTP_USER: ${{ secrets.ALWAYSDATA_FTP_USER }}
+          ALWAYSDATA_FTP_PASSWORD: ${{ secrets.ALWAYSDATA_FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in REGISTRY_SIGNING_KEY ALWAYSDATA_FTP_USER ALWAYSDATA_FTP_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error title=Release blocked::Missing required repository secret(s): ${missing[*]}. Configure them under Settings → Secrets and variables → Actions → Secrets. Never paste secrets into logs, issues, or chat."
+            exit 1
+          fi
+          echo "All mandatory release secrets are present (values are masked)."
+
+      - name: Validate signing key format and match against pinned public key
+        env:
+          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+        run: node scripts/check_signing_key.mjs
+
+      - name: Validate Alwaysdata configuration without printing secrets
+        env:
+          ALWAYSDATA_FTP_USER: ${{ secrets.ALWAYSDATA_FTP_USER }}
+          ALWAYSDATA_FTP_PASSWORD: ${{ secrets.ALWAYSDATA_FTP_PASSWORD }}
+          ALWAYSDATA_FTP_HOST: ${{ vars.ALWAYSDATA_FTP_HOST }}
+          ALWAYSDATA_FTP_PORT: ${{ vars.ALWAYSDATA_FTP_PORT }}
+          ALWAYSDATA_REMOTE_DIR: ${{ vars.ALWAYSDATA_REMOTE_DIR }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+        run: python3 scripts/check_publish_config.py
+
+  verify:
+    name: Frontend, Go, Node and Python checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.5
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check and build frontend
+        working-directory: web
+        run: pnpm build
+
+      - name: Check Go formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l cmd internal keys web/embed.go)"
+          if [[ -n "$unformatted" ]]; then
+            echo "::error::Go files need gofmt: ${unformatted}"
+            exit 1
+          fi
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go unit and integration tests
+        run: go test ./...
+
+      - name: Go race detector tests
+        run: go test -race ./...
+
+      - name: Python compile and offline tests
+        run: |
+          set -euo pipefail
+          python3 -m compileall -q scripts
+          python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+      - name: Node signing and release-verification offline tests
+        run: node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
+
+      - name: Upload built frontend for binary jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  binaries:
+    name: Static Linux binary (${{ matrix.arch }})
+    needs: [preflight, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            goarch: amd64
+          - arch: arm64
+            goarch: arm64
+    env:
+      GOARCH: ${{ matrix.goarch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download built frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build stripped static panel binary for Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
+          built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          output="dist/vpshub-${version}-linux-${GOARCH}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH}" go build -trimpath -buildvcs=false \
+            -ldflags="-s -w -X github.com/meijia115/2027vpshub/internal/buildinfo.Version=${version} -X github.com/meijia115/2027vpshub/internal/buildinfo.Commit=${GITHUB_SHA} -X github.com/meijia115/2027vpshub/internal/buildinfo.BuiltAt=${built_at}" \
+            -o "${output}" ./cmd/vpshub
+          file "${output}"
+          if ! file "${output}" | grep -q 'statically linked'; then
+            echo "::error::Panel binary is not statically linked"
+            exit 1
+          fi
+
+      - name: Smoke-check host-runnable amd64 binary
+        if: matrix.arch == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
+          "./dist/vpshub-${version}-linux-amd64" --version
+
+      - name: Upload panel binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vpshub-linux-${{ matrix.arch }}
+          path: dist/vpshub-*-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Sign, mirror to GitHub, publish to Alwaysdata
+    needs: binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download both panel binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vpshub-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create vpshub release-plan fragment
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.1.0-m1.${GITHUB_RUN_NUMBER}"
+          python3 scripts/plan_panel.py --dist dist --version "${version}" \
+            --snapshot-tag "${SNAPSHOT_TAG}" --out .work/plan.json
+
+      - name: Finalize manifest from actual bytes on disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/finalize_manifest.py --dist dist --plan .work/plan.json \
+            --out dist/deps-manifest.json --sequence "$(date +%s)"
+
+      - name: Sign exact manifest bytes with Ed25519
+        env:
+          REGISTRY_SIGNING_KEY: ${{ secrets.REGISTRY_SIGNING_KEY }}
+        run: node scripts/sign_manifest.mjs dist/deps-manifest.json dist/deps-manifest.sig
+
+      - name: Verify signature, generate and verify checksums, verify whole bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/verify_manifest.mjs dist/deps-manifest.json dist/deps-manifest.sig
+          python3 scripts/make_checksums.py --dist dist
+          (cd dist && sha256sum --strict -c SHA256SUMS)
+          node scripts/verify_release.mjs --dir dist
+
+      - name: Publish GitHub Release fallback mirror
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="Automated VPS Hub signed registry snapshot. Primary source: https://guitu.alwaysdata.net/ . GitHub is only the fallback source and is used after the user explicitly agrees to switch."
+          if gh release view "${SNAPSHOT_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${SNAPSHOT_TAG}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${SNAPSHOT_TAG}" --repo "${GITHUB_REPOSITORY}" --notes "${notes}" --prerelease
+          else
+            gh release create "${SNAPSHOT_TAG}" dist/* --repo "${GITHUB_REPOSITORY}" \
+              --title "VPS Hub registry snapshot (${SNAPSHOT_TAG})" --notes "${notes}" --prerelease
+          fi
+
+      - name: Upload to Alwaysdata primary source over explicit FTPS (mandatory)
+        env:
+          ALWAYSDATA_FTP_USER: ${{ secrets.ALWAYSDATA_FTP_USER }}
+          ALWAYSDATA_FTP_PASSWORD: ${{ secrets.ALWAYSDATA_FTP_PASSWORD }}
+          ALWAYSDATA_FTP_HOST: ${{ vars.ALWAYSDATA_FTP_HOST }}
+          ALWAYSDATA_FTP_PORT: ${{ vars.ALWAYSDATA_FTP_PORT }}
+          ALWAYSDATA_REMOTE_DIR: ${{ vars.ALWAYSDATA_REMOTE_DIR }}
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+        run: python3 scripts/publish_alwaysdata.py --dist dist
+
+  verify-primary:
+    name: Independently verify published Alwaysdata release
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout public verification key and verifier
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Download from primary HTTPS source and verify signature, sizes, and hashes
+        env:
+          PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+        run: node scripts/verify_release.mjs --base-url "${PUBLIC_BASE_URL:-https://guitu.alwaysdata.net}"
