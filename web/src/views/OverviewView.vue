@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElCard } from 'element-plus'
+import { ElAlert, ElButton } from 'element-plus'
 import 'element-plus/es/components/alert/style/css'
 import 'element-plus/es/components/button/style/css'
-import 'element-plus/es/components/card/style/css'
 import { errorMessage, getOverview, isUnauthorized } from '../api'
 import {
   architectureLabel,
@@ -16,21 +15,17 @@ import {
   formatUptime,
 } from '../format'
 import { zhCN as t } from '../locales/zh-CN'
-import type {
-  DiskOverview,
-  MetricState,
-  OverviewSnapshot,
-  SessionOverview,
-  SwapOverview,
-} from '../types'
+import type { DiskOverview, MetricState, OverviewSnapshot, SwapOverview } from '../types'
 
-const props = defineProps<{
-  session: SessionOverview
+defineProps<{
+  notice?: string
+  signoutError?: string
 }>()
 
 const emit = defineEmits<{
   signedOut: [message: string]
   activity: []
+  dismissNotice: []
 }>()
 
 const ERROR_RETRY_SECONDS = 10
@@ -86,7 +81,7 @@ async function loadOverview(manual: boolean): Promise<void> {
     if (disposed) return
     if (isUnauthorized(caught)) {
       clearPollTimer()
-      emit('signedOut', t.panel.sessionExpired)
+      emit('signedOut', t.auth.sessionExpired)
       return
     }
     error.value = errorMessage(caught)
@@ -125,12 +120,17 @@ onBeforeUnmount(() => {
 })
 
 const refreshSummary = computed(() => {
-  if (refreshing.value) return t.overview.refreshing
-  if (snapshot.value) return `${t.overview.updatedAt} ${formatClock(snapshot.value.generated_at)}`
-  return t.overview.autoRefresh(refreshSeconds.value)
+  if (snapshot.value === null) return initialLoading.value ? t.overview.loading : '—'
+  if (refreshing.value) return t.overview.updating
+  return `${t.overview.updated} ${formatClock(snapshot.value.generated_at)}`
 })
 
 const disks = computed<DiskOverview[]>(() => snapshot.value?.disks ?? [])
+
+const visibleDisks = computed<DiskOverview[]>(() => {
+  if (disks.value.length > 0) return disks.value
+  return [{ mount: '/', state: 'unavailable', total_bytes: 0, used_bytes: 0, available_bytes: 0, percent: null }]
+})
 
 function diskRank(state: MetricState): number {
   switch (state) {
@@ -150,9 +150,8 @@ function diskRank(state: MetricState): number {
 }
 
 const diskSummaryState = computed<MetricState>(() => {
-  if (disks.value.length === 0) return 'unavailable'
   let worst: MetricState = 'ok'
-  for (const disk of disks.value) {
+  for (const disk of visibleDisks.value) {
     if (diskRank(disk.state) > diskRank(worst)) worst = disk.state
   }
   return worst
@@ -172,53 +171,56 @@ const hasUnavailable = computed(() => {
   )
 })
 
-function toneClass(state: MetricState): string {
+function stateClass(state: MetricState): string {
   switch (state) {
     case 'ok':
-      return 'tone-ok'
+      return 'state-ok'
     case 'warning':
-      return 'tone-warning'
+      return 'state-warning'
     case 'danger':
-      return 'tone-danger'
-    case 'sampling':
-      return 'tone-sampling'
+      return 'state-danger'
     default:
-      return 'tone-unavailable'
+      return 'state-muted'
   }
 }
 
-function stateLabel(state: MetricState, kind: 'resource' | 'disk' = 'resource'): string {
+function stateLabel(state: MetricState): string {
   switch (state) {
     case 'ok':
-      return t.overview.healthy
+      return t.overview.states.ok
     case 'warning':
-      return kind === 'disk' ? t.overview.lowSpace : t.overview.attention
+      return t.overview.states.warning
     case 'danger':
-      return t.overview.noSpace
+      return t.overview.states.danger
     case 'sampling':
-      return t.overview.sampling
-    case 'unavailable':
-      return t.overview.unavailableTag
+      return t.overview.states.sampling
     default:
-      return t.overview.unavailableTag
+      return t.overview.states.unavailable
   }
+}
+
+function showStateBadge(state: MetricState): boolean {
+  return state === 'ok' || state === 'warning' || state === 'danger'
+}
+
+function placeholder(state: MetricState): string {
+  return state === 'sampling' ? t.overview.sampling : t.overview.unavailable
 }
 
 const memoryAdvice = computed(() => {
   const memory = snapshot.value?.memory
   if (!memory || memory.state === 'unavailable') return ''
-  if (memory.high_usage) {
-    return memory.swap.state === 'missing' ? t.overview.memoryHighAndMissing : t.overview.memoryHighOnly
-  }
-  if (memory.swap.state === 'missing') return t.overview.memorySwapMissing
-  if (memory.swap.state === 'unavailable') return t.overview.memorySwapUnavailable
+  if (memory.high_usage && memory.swap.state === 'missing') return t.overview.memory.both
+  if (memory.high_usage) return t.overview.memory.high
+  if (memory.swap.state === 'missing') return t.overview.memory.missing
+  if (memory.swap.state === 'unavailable') return t.overview.memory.swapUnknown
   return ''
 })
 
 function swapValue(swap: SwapOverview): string {
-  if (swap.state === 'missing') return t.overview.swapMissing
-  if (swap.state === 'unavailable') return t.overview.swapUnavailable
-  return t.overview.swapHealthy(formatPercent(swap.percent), formatBytes(swap.used_bytes), formatBytes(swap.total_bytes))
+  if (swap.state === 'missing') return t.overview.memory.swapMissing
+  if (swap.state === 'unavailable') return t.overview.memory.swapUnavailable
+  return t.overview.memory.swapValue(formatPercent(swap.percent), formatBytes(swap.used_bytes), formatBytes(swap.total_bytes))
 }
 
 const memoryUsedText = computed(() => {
@@ -233,294 +235,268 @@ const memoryAvailableText = computed(() => {
   return formatBytes(memory.available_bytes)
 })
 
-function diskTitle(mount: string): string {
-  return mount === '/' ? t.overview.systemDisk : t.overview.dataDisk(mount || '—')
+function diskCaption(mount: string): string {
+  return mount === '/' ? t.overview.disk.root : t.overview.disk.other(mount || '—')
 }
-
-function cpuPlaceholder(state: MetricState): string {
-  return state === 'sampling' ? t.overview.waitingFirstSample : t.overview.unavailable
-}
-
-const networkPlaceholder = computed(() => {
-  const network = snapshot.value?.network
-  if (!network || network.state === 'unavailable') return t.overview.unavailable
-  if (network.state === 'sampling') return t.overview.waitingFirstSample
-  return '—'
-})
-
-const networkNote = computed(() => {
-  const network = snapshot.value?.network
-  if (!network) return ''
-  if (network.state === 'unavailable') return t.overview.networkUnavailable
-  if (network.state === 'sampling') return t.overview.networkSampling
-  return t.overview.networkHint(refreshSeconds.value)
-})
 
 const networkSampledAt = computed(() => {
   const sampledAt = snapshot.value?.network.sampled_at ?? null
-  return sampledAt ? formatClock(sampledAt) : t.overview.sampleNotYet
+  return sampledAt ? formatClock(sampledAt) : '—'
 })
 
 const publicIPText = computed(() => {
   const publicIP = snapshot.value?.public_ip
   if (!publicIP) return '—'
   if (publicIP.state === 'ok' && publicIP.address) return publicIP.address
-  if (publicIP.state === 'unavailable') return t.overview.publicIPUnavailable
-  return t.overview.publicIPUnknown
+  if (publicIP.state === 'disabled') return t.overview.network.notProbed
+  return t.overview.unavailable
 })
 
-const greeting = computed(() => t.overview.eyebrow(props.session.username))
+const publicIPTitle = computed(() => {
+  return snapshot.value?.public_ip.state === 'disabled' ? t.overview.network.notProbedHint : undefined
+})
 </script>
 
 <template>
-  <div class="overview-view">
-    <header class="page-heading overview-heading">
-      <div>
-        <p class="eyebrow">{{ greeting }}</p>
-        <h1>{{ t.overview.title }}</h1>
-        <p class="page-lead">{{ t.overview.lead }}</p>
+  <div class="view-frame">
+    <header class="shell-topbar">
+      <div class="topbar-left">
+        <span class="topbar-title">{{ t.shell.homeCrumb }}</span>
+        <span class="readonly-badge">{{ t.shell.readonly }}</span>
       </div>
-      <div class="refresh-control">
-        <span class="refresh-summary" role="status" aria-live="polite">{{ refreshSummary }}</span>
-        <el-button size="large" :loading="refreshing" :disabled="initialLoading" @click="manualRefresh">
+      <div class="topbar-actions">
+        <span v-if="snapshot" class="topbar-auto">{{ t.overview.autoRefresh(refreshSeconds) }}</span>
+        <span class="topbar-updated" role="status" aria-live="polite">{{ refreshSummary }}</span>
+        <el-button class="btn-compact" size="small" :loading="refreshing" :disabled="initialLoading" @click="manualRefresh">
           {{ t.overview.refresh }}
         </el-button>
-        <span class="refresh-note">{{ t.overview.autoRefresh(refreshSeconds) }} · {{ t.overview.autoRefreshPaused }}</span>
       </div>
     </header>
 
-    <section v-if="initialLoading && !snapshot" class="overview-loading" role="status" aria-live="polite">
-      <div class="loading-inline">
-        <span class="loading-spinner" aria-hidden="true"></span>
-        <div>
-          <h2>{{ t.overview.loadingTitle }}</h2>
-          <p>{{ t.overview.loadingText }}</p>
-        </div>
+    <main class="shell-content">
+      <div v-if="notice" class="notice-bar" role="status">
+        <span>{{ notice }}</span>
+        <el-button text size="small" class="notice-dismiss" @click="emit('dismissNotice')">{{ t.common.close }}</el-button>
       </div>
+      <el-alert
+        v-if="signoutError"
+        class="inline-alert shell-alert"
+        :title="signoutError"
+        type="error"
+        :closable="false"
+        show-icon
+      />
+
+      <div class="overview-view">
+        <header class="page-heading">
+          <h1>{{ t.overview.title }}</h1>
+        </header>
+
+        <section v-if="initialLoading && !snapshot" class="overview-loading" role="status" aria-live="polite">
+      <p class="loading-line">
+        <span class="loading-spinner" aria-hidden="true"></span>
+        <span>{{ t.overview.loadingStatus }}</span>
+      </p>
       <div class="skeleton-grid" aria-hidden="true">
         <div v-for="index in 4" :key="index" class="skeleton-card">
           <span class="skeleton-line is-short"></span>
           <span class="skeleton-line is-value"></span>
-          <span class="skeleton-line"></span>
+          <span class="skeleton-line is-short"></span>
           <span class="skeleton-line is-medium"></span>
         </div>
       </div>
-    </section>
+        </section>
 
-    <el-card v-else-if="!snapshot" class="overview-state-card" shadow="never">
-      <div class="overview-state-inner">
-        <span class="state-glyph is-error" aria-hidden="true">!</span>
-        <h2>{{ t.overview.errorTitle }}</h2>
-        <el-alert :title="error || t.common.genericError" type="error" :closable="false" show-icon />
-        <p class="overview-state-hint">{{ t.overview.lead }}</p>
-        <el-button type="primary" size="large" :loading="initialLoading" @click="manualRefresh">
-          {{ t.overview.retry }}
-        </el-button>
-      </div>
-    </el-card>
+        <section v-else-if="!snapshot" class="state-panel" role="alert">
+          <h2>{{ t.overview.errorTitle }}</h2>
+          <p>{{ error || t.overview.loadingFailed }}</p>
+          <el-button type="primary" size="small" :loading="initialLoading" @click="manualRefresh">
+            {{ t.overview.retry }}
+          </el-button>
+        </section>
 
-    <template v-else>
+        <template v-else>
       <el-alert
         v-if="hasUnavailable"
-        class="overview-alert"
-        :title="t.overview.partialTitle"
-        :description="t.overview.partialText"
+        class="compact-alert"
+        :title="t.overview.partialUnavailable"
         type="warning"
         :closable="false"
         show-icon
       />
       <el-alert
         v-if="error"
-        class="overview-alert"
+        class="compact-alert"
         :title="t.overview.staleTitle"
-        :description="t.overview.staleText(error)"
+        :description="error"
         type="warning"
         :closable="false"
         show-icon
       />
 
       <section class="overview-grid" :aria-label="t.overview.title">
-        <article class="metric-card" :class="toneClass(snapshot.cpu.state)">
+        <article class="metric-card">
           <header class="metric-head">
-            <div>
-              <h2>{{ t.overview.cpuTitle }}</h2>
-              <p>{{ t.overview.cpuSubtitle }}</p>
-            </div>
-            <span class="state-pill">{{ stateLabel(snapshot.cpu.state) }}</span>
+            <h2>{{ t.overview.cpu.title }}</h2>
+            <span v-if="showStateBadge(snapshot.cpu.state)" class="metric-state" :class="stateClass(snapshot.cpu.state)">
+              {{ stateLabel(snapshot.cpu.state) }}
+            </span>
           </header>
           <div v-if="snapshot.cpu.percent !== null" class="metric-primary">
             <strong class="metric-value">{{ formatPercent(snapshot.cpu.percent) }}</strong>
-            <span class="metric-caption">{{ t.overview.cpuUsage }}</span>
+            <span class="metric-caption">{{ t.overview.cpu.usage }}</span>
           </div>
-          <div v-else class="metric-primary is-placeholder">
-            <strong class="metric-value is-text">{{ cpuPlaceholder(snapshot.cpu.state) }}</strong>
+          <div v-else class="metric-primary">
+            <strong class="metric-value is-placeholder">{{ placeholder(snapshot.cpu.state) }}</strong>
           </div>
           <div
             v-if="snapshot.cpu.percent !== null"
             class="meter"
             role="progressbar"
-            :aria-label="t.overview.cpuTitle"
+            :aria-label="t.overview.cpu.title"
             aria-valuemin="0"
             aria-valuemax="100"
-            :aria-valuenow="snapshot.cpu.percent"
+            :aria-valuenow="snapshot.cpu.percent ?? 0"
           >
-            <span class="meter-fill" :style="{ width: barWidth(snapshot.cpu.percent) }"></span>
+            <span class="meter-fill" :class="stateClass(snapshot.cpu.state)" :style="{ width: barWidth(snapshot.cpu.percent) }"></span>
           </div>
-          <p v-if="snapshot.cpu.state === 'warning'" class="metric-advice">{{ t.overview.cpuBusy }}</p>
+          <p v-if="snapshot.cpu.state === 'warning'" class="metric-warning">{{ t.overview.cpu.busy }}</p>
           <dl class="metric-details">
             <div>
-              <dt>{{ t.overview.cores }}</dt>
-              <dd>{{ snapshot.cpu.cores > 0 ? t.overview.coresValue(snapshot.cpu.cores) : '—' }}</dd>
+              <dt>{{ t.overview.cpu.cores }}</dt>
+              <dd>{{ snapshot.cpu.cores > 0 ? snapshot.cpu.cores : '—' }}</dd>
             </div>
             <div>
-              <dt>{{ t.overview.loads }}</dt>
+              <dt>{{ t.overview.cpu.loads }}</dt>
               <dd>{{ formatLoads(snapshot.cpu.load_1, snapshot.cpu.load_5, snapshot.cpu.load_15) }}</dd>
             </div>
             <div>
-              <dt>{{ t.overview.uptime }}</dt>
+              <dt>{{ t.overview.cpu.uptime }}</dt>
               <dd>{{ formatUptime(snapshot.system.uptime_seconds) }}</dd>
             </div>
             <div>
-              <dt>{{ t.overview.architecture }}</dt>
+              <dt>{{ t.overview.cpu.architecture }}</dt>
               <dd>{{ architectureLabel(snapshot.system.architecture) }}</dd>
             </div>
           </dl>
         </article>
 
-        <article class="metric-card" :class="toneClass(snapshot.memory.state)">
+        <article class="metric-card">
           <header class="metric-head">
-            <div>
-              <h2>{{ t.overview.memoryTitle }}</h2>
-              <p>{{ t.overview.memorySubtitle }}</p>
-            </div>
-            <span class="state-pill">{{ stateLabel(snapshot.memory.state) }}</span>
+            <h2>{{ t.overview.memory.title }}</h2>
+            <span v-if="showStateBadge(snapshot.memory.state)" class="metric-state" :class="stateClass(snapshot.memory.state)">
+              {{ stateLabel(snapshot.memory.state) }}
+            </span>
           </header>
           <div v-if="snapshot.memory.percent !== null" class="metric-primary">
             <strong class="metric-value">{{ formatPercent(snapshot.memory.percent) }}</strong>
-            <span class="metric-caption">{{ t.overview.memoryUsage }}</span>
+            <span class="metric-caption">{{ t.overview.memory.usage }}</span>
           </div>
-          <div v-else class="metric-primary is-placeholder">
-            <strong class="metric-value is-text">{{ snapshot.memory.state === 'sampling' ? t.overview.waitingFirstSample : t.overview.unavailable }}</strong>
+          <div v-else class="metric-primary">
+            <strong class="metric-value is-placeholder">{{ placeholder(snapshot.memory.state) }}</strong>
           </div>
           <div
             v-if="snapshot.memory.percent !== null"
             class="meter"
             role="progressbar"
-            :aria-label="t.overview.memoryTitle"
+            :aria-label="t.overview.memory.title"
             aria-valuemin="0"
             aria-valuemax="100"
-            :aria-valuenow="snapshot.memory.percent"
+            :aria-valuenow="snapshot.memory.percent ?? 0"
           >
-            <span class="meter-fill" :style="{ width: barWidth(snapshot.memory.percent) }"></span>
+            <span class="meter-fill" :class="stateClass(snapshot.memory.state)" :style="{ width: barWidth(snapshot.memory.percent) }"></span>
           </div>
-          <p v-if="memoryAdvice" class="metric-advice">{{ memoryAdvice }}</p>
-          <p v-else-if="snapshot.memory.state === 'unavailable'" class="metric-note">{{ t.overview.memoryUnavailableNote }}</p>
+          <p v-if="memoryAdvice" class="metric-warning">{{ memoryAdvice }}</p>
           <dl class="metric-details">
             <div>
-              <dt>{{ t.overview.memoryUsed }}</dt>
+              <dt>{{ t.overview.memory.used }}</dt>
               <dd>{{ memoryUsedText }}</dd>
             </div>
             <div>
-              <dt>{{ t.overview.memoryAvailable }}</dt>
+              <dt>{{ t.overview.memory.available }}</dt>
               <dd>{{ memoryAvailableText }}</dd>
             </div>
             <div class="detail-wide">
-              <dt>{{ t.overview.swap }}</dt>
+              <dt>{{ t.overview.memory.swap }}</dt>
               <dd>{{ swapValue(snapshot.memory.swap) }}</dd>
             </div>
           </dl>
         </article>
 
-        <article class="metric-card" :class="toneClass(diskSummaryState)">
+        <article class="metric-card">
           <header class="metric-head">
-            <div>
-              <h2>{{ t.overview.diskTitle }}</h2>
-              <p>{{ t.overview.diskSubtitle }}</p>
-            </div>
-            <span class="state-pill">{{ stateLabel(diskSummaryState, 'disk') }}</span>
+            <h2>{{ t.overview.disk.title }}</h2>
+            <span v-if="showStateBadge(diskSummaryState)" class="metric-state" :class="stateClass(diskSummaryState)">
+              {{ stateLabel(diskSummaryState) }}
+            </span>
           </header>
-          <p v-if="disks.length === 0" class="metric-note metric-empty">{{ t.overview.diskUnavailable }}</p>
-          <div v-for="(disk, index) in disks" :key="disk.mount || index" class="disk-entry">
-            <div v-if="disk.percent !== null" class="metric-primary">
-              <strong class="metric-value">{{ formatPercent(disk.percent) }}</strong>
-              <span class="metric-caption">{{ t.overview.diskUsage }} · {{ diskTitle(disk.mount) }}</span>
-            </div>
-            <div v-else class="metric-primary is-placeholder">
-              <strong class="metric-value is-text">{{ disk.state === 'sampling' ? t.overview.waitingFirstSample : t.overview.unavailable }}</strong>
-              <span class="metric-caption">{{ diskTitle(disk.mount) }}</span>
+          <div v-for="(disk, index) in visibleDisks" :key="disk.mount || index" class="disk-entry">
+            <div class="metric-primary">
+              <strong v-if="disk.percent !== null" class="metric-value">{{ formatPercent(disk.percent) }}</strong>
+              <strong v-else class="metric-value is-placeholder">{{ placeholder(disk.state) }}</strong>
+              <span class="metric-caption">{{ diskCaption(disk.mount) }}</span>
             </div>
             <div
               v-if="disk.percent !== null"
               class="meter"
-              :class="toneClass(disk.state)"
               role="progressbar"
-              :aria-label="diskTitle(disk.mount)"
+              :aria-label="diskCaption(disk.mount)"
               aria-valuemin="0"
               aria-valuemax="100"
-              :aria-valuenow="disk.percent"
+              :aria-valuenow="disk.percent ?? 0"
             >
-              <span class="meter-fill" :style="{ width: barWidth(disk.percent) }"></span>
+              <span class="meter-fill" :class="stateClass(disk.state)" :style="{ width: barWidth(disk.percent) }"></span>
             </div>
-            <p v-if="disk.state === 'danger'" class="metric-advice is-danger">{{ t.overview.diskDanger }}</p>
-            <p v-else-if="disk.state === 'warning'" class="metric-advice">{{ t.overview.diskWarning }}</p>
-            <p v-if="disk.state === 'unavailable'" class="metric-note">{{ t.overview.diskUnavailable }}</p>
-            <dl class="metric-details disk-details">
+            <p v-if="disk.state === 'danger'" class="metric-warning is-danger">{{ t.overview.disk.danger }}</p>
+            <p v-else-if="disk.state === 'warning'" class="metric-warning">{{ t.overview.disk.warning }}</p>
+            <dl class="metric-details">
               <div>
-                <dt>{{ t.overview.diskUsed }}</dt>
+                <dt>{{ t.overview.disk.used }}</dt>
                 <dd>{{ disk.percent !== null ? `${formatBytes(disk.used_bytes)} / ${formatBytes(disk.total_bytes)}` : '—' }}</dd>
               </div>
               <div>
-                <dt>{{ t.overview.diskAvailable }}</dt>
+                <dt>{{ t.overview.disk.available }}</dt>
                 <dd>{{ disk.percent !== null ? formatBytes(disk.available_bytes) : '—' }}</dd>
               </div>
             </dl>
           </div>
         </article>
 
-        <article class="metric-card" :class="toneClass(snapshot.network.state)">
+        <article class="metric-card">
           <header class="metric-head">
-            <div>
-              <h2>{{ t.overview.networkTitle }}</h2>
-              <p>{{ t.overview.networkSubtitle }}</p>
-            </div>
-            <span class="state-pill">{{ stateLabel(snapshot.network.state) }}</span>
+            <h2>{{ t.overview.network.title }}</h2>
+            <span v-if="showStateBadge(snapshot.network.state)" class="metric-state" :class="stateClass(snapshot.network.state)">
+              {{ stateLabel(snapshot.network.state) }}
+            </span>
           </header>
           <div class="rate-grid">
-            <div class="rate-box">
-              <span class="rate-label">{{ t.overview.download }}</span>
+            <div class="rate-item">
+              <span class="rate-label">{{ t.overview.network.download }}</span>
               <strong class="rate-value" :class="{ 'is-placeholder': snapshot.network.state !== 'ok' }">
-                {{ snapshot.network.state === 'ok' ? formatRate(snapshot.network.rx_bytes_per_second) : networkPlaceholder }}
+                {{ snapshot.network.state === 'ok' ? formatRate(snapshot.network.rx_bytes_per_second) : placeholder(snapshot.network.state) }}
               </strong>
             </div>
-            <div class="rate-box">
-              <span class="rate-label">{{ t.overview.upload }}</span>
+            <div class="rate-item">
+              <span class="rate-label">{{ t.overview.network.upload }}</span>
               <strong class="rate-value" :class="{ 'is-placeholder': snapshot.network.state !== 'ok' }">
-                {{ snapshot.network.state === 'ok' ? formatRate(snapshot.network.tx_bytes_per_second) : networkPlaceholder }}
+                {{ snapshot.network.state === 'ok' ? formatRate(snapshot.network.tx_bytes_per_second) : placeholder(snapshot.network.state) }}
               </strong>
             </div>
           </div>
-          <p class="metric-note">{{ networkNote }}</p>
           <dl class="metric-details">
             <div>
-              <dt>{{ t.overview.sampledAt }}</dt>
+              <dt>{{ t.overview.network.sampledAt }}</dt>
               <dd>{{ networkSampledAt }}</dd>
             </div>
             <div>
-              <dt>{{ t.overview.publicIP }}</dt>
-              <dd>{{ publicIPText }}</dd>
+              <dt>{{ t.overview.network.publicIP }}</dt>
+              <dd :title="publicIPTitle">{{ publicIPText }}</dd>
             </div>
           </dl>
-          <p class="metric-footnote">{{ t.overview.publicIPNote }}</p>
         </article>
       </section>
-
-      <aside class="future-note">
-        <span class="future-note-mark" aria-hidden="true">i</span>
-        <div>
-          <strong>{{ t.overview.futureTitle }}</strong>
-          <p>{{ t.overview.futureText }}</p>
-        </div>
-      </aside>
-    </template>
+        </template>
+      </div>
+    </main>
   </div>
 </template>

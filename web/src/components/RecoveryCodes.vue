@@ -35,8 +35,7 @@ async function copyAll(): Promise<void> {
 
 <template>
   <section class="recovery-panel" aria-labelledby="recovery-heading">
-    <div class="section-heading">
-      <p class="eyebrow">{{ t.totp.heading }}</p>
+    <div class="section-head">
       <h3 id="recovery-heading">{{ t.recovery.heading }}</h3>
     </div>
     <el-alert
@@ -49,8 +48,8 @@ async function copyAll(): Promise<void> {
       <code v-for="code in codes" :key="code" role="listitem">{{ code }}</code>
     </div>
     <div class="recovery-actions">
-      <el-button size="large" @click="copyAll">{{ copyLabel }}</el-button>
-      <el-button type="primary" size="large" @click="$emit('saved')">{{ t.recovery.saved }}</el-button>
+      <el-button size="small" @click="copyAll">{{ copyLabel }}</el-button>
+      <el-button type="primary" size="small" @click="$emit('saved')">{{ t.recovery.saved }}</el-button>
     </div>
   </section>
 </template>

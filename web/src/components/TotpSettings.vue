@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElAlert, ElButton, ElCard, ElInput, ElTag } from 'element-plus'
+import { ElAlert, ElButton, ElCard, ElInput } from 'element-plus'
 import 'element-plus/es/components/alert/style/css'
 import 'element-plus/es/components/button/style/css'
 import 'element-plus/es/components/card/style/css'
 import 'element-plus/es/components/input/style/css'
-import 'element-plus/es/components/tag/style/css'
 import {
   confirmTOTP,
   disableTOTP,
@@ -42,9 +41,9 @@ const actionError = ref('')
 const busy = ref(false)
 
 const statusLabel = computed(() => {
-  if (props.session.totp_enabled) return t.panel.enabled
-  if (props.session.totp_pending) return t.panel.pending
-  return t.panel.disabled
+  if (props.session.totp_enabled) return t.security.enabled
+  if (props.session.totp_pending) return t.security.pending
+  return t.security.disabled
 })
 
 const remainingText = computed(() => {
@@ -54,7 +53,7 @@ const remainingText = computed(() => {
 
 function handleFailure(caught: unknown, target: typeof error): void {
   if (isUnauthorized(caught)) {
-    emit('signedOut', t.panel.sessionExpired)
+    emit('signedOut', t.auth.sessionExpired)
   } else {
     target.value = errorMessage(caught)
   }
@@ -85,7 +84,7 @@ async function confirmSetup(): Promise<void> {
   error.value = ''
   const code = setupCode.value.trim()
   if (!code) {
-    error.value = t.login.codeRequired
+    error.value = t.totp.codeRequired
     return
   }
   busy.value = true
@@ -123,7 +122,7 @@ async function acknowledgeRecovery(): Promise<void> {
     const refreshed = await getSession()
     if (!refreshed) {
       recoveryCodes.value = null
-      emit('signedOut', t.panel.sessionExpired)
+      emit('signedOut', t.auth.sessionExpired)
       return
     }
     recoveryCodes.value = null
@@ -187,31 +186,22 @@ async function submitAction(): Promise<void> {
 </script>
 
 <template>
-  <el-card class="settings-card" shadow="never">
-    <div class="section-heading">
-      <div class="heading-row">
-        <div>
-          <p class="eyebrow">{{ t.totp.eyebrow }}</p>
-          <h2>{{ t.totp.heading }}</h2>
-        </div>
-        <el-tag :type="session.totp_enabled ? 'success' : 'info'" effect="light" round size="large">
-          {{ statusLabel }}
-        </el-tag>
+  <el-card class="settings-card panel-card" shadow="never">
+    <div class="section-head">
+      <div>
+        <h2>{{ t.totp.title }}</h2>
+        <p class="section-desc">{{ t.totp.description }}</p>
       </div>
-      <p class="section-description">{{ t.totp.description }}</p>
+      <span class="status-tag" :class="session.totp_enabled ? 'is-ok' : 'is-muted'">{{ statusLabel }}</span>
     </div>
 
-    <RecoveryCodes
-      v-if="recoveryCodes"
-      :codes="recoveryCodes"
-      @saved="acknowledgeRecovery"
-    />
+    <RecoveryCodes v-if="recoveryCodes" :codes="recoveryCodes" @saved="acknowledgeRecovery" />
 
     <template v-else-if="!session.totp_enabled">
       <template v-if="setup">
         <div class="setup-layout">
           <div class="qr-wrap">
-            <img :src="setup.qr_data_url" :alt="t.totp.qrAlt" width="240" height="240" />
+            <img :src="setup.qr_data_url" :alt="t.totp.qrAlt" width="176" height="176" />
           </div>
           <div class="setup-instructions">
             <h3>{{ t.totp.setupHeading }}</h3>
@@ -231,7 +221,6 @@ async function submitAction(): Promise<void> {
               id="totp-confirm-code"
               v-model="setupCode"
               name="totp-confirm-code"
-              size="large"
               maxlength="6"
               inputmode="numeric"
               autocomplete="one-time-code"
@@ -240,10 +229,10 @@ async function submitAction(): Promise<void> {
             />
           </div>
           <div class="form-actions">
-            <el-button type="primary" size="large" native-type="submit" :loading="busy">
+            <el-button type="primary" native-type="submit" :loading="busy">
               {{ busy ? t.totp.confirmBusy : t.totp.confirmButton }}
             </el-button>
-            <el-button size="large" :disabled="busy" @click="restartSetup">{{ t.totp.restart }}</el-button>
+            <el-button text :disabled="busy" @click="restartSetup">{{ t.totp.restart }}</el-button>
           </div>
         </form>
       </template>
@@ -266,14 +255,13 @@ async function submitAction(): Promise<void> {
               name="totp-setup-password"
               type="password"
               show-password
-              size="large"
               autocomplete="current-password"
               :placeholder="t.totp.passwordPlaceholder"
               :disabled="busy"
             />
           </div>
           <div class="form-actions">
-            <el-button type="primary" size="large" native-type="submit" :loading="busy">
+            <el-button type="primary" native-type="submit" :loading="busy">
               {{ busy ? t.totp.setupBusy : t.totp.setupButton }}
             </el-button>
           </div>
@@ -291,19 +279,17 @@ async function submitAction(): Promise<void> {
       </div>
       <el-alert v-if="error" class="inline-alert" :title="error" type="error" :closable="false" show-icon />
       <div class="form-actions">
-        <el-button size="large" :disabled="busy || actionMode !== null" @click="openAction('regen')">
+        <el-button size="small" :disabled="busy || actionMode !== null" @click="openAction('regen')">
           {{ t.totp.regenButton }}
         </el-button>
-        <el-button type="danger" plain size="large" :disabled="busy || actionMode !== null" @click="openAction('disable')">
+        <el-button type="danger" plain size="small" :disabled="busy || actionMode !== null" @click="openAction('disable')">
           {{ t.totp.disableButton }}
         </el-button>
       </div>
 
       <section v-if="actionMode" class="action-panel" aria-live="polite">
         <h3>{{ actionMode === 'regen' ? t.totp.regenHeading : t.totp.disableHeading }}</h3>
-        <p class="section-description">
-          {{ actionMode === 'regen' ? t.totp.regenDescription : t.totp.disableDescription }}
-        </p>
+        <p class="section-desc">{{ actionMode === 'regen' ? t.totp.regenDescription : t.totp.disableDescription }}</p>
         <el-alert v-if="actionError" class="inline-alert" :title="actionError" type="error" :closable="false" show-icon />
         <form class="form-stack" novalidate @submit.prevent="submitAction">
           <div class="field-grid">
@@ -315,7 +301,6 @@ async function submitAction(): Promise<void> {
                 name="totp-action-password"
                 type="password"
                 show-password
-                size="large"
                 autocomplete="current-password"
                 :placeholder="t.totp.passwordPlaceholder"
                 :disabled="busy"
@@ -327,7 +312,6 @@ async function submitAction(): Promise<void> {
                 id="totp-action-code"
                 v-model="actionCode"
                 name="totp-action-code"
-                size="large"
                 autocomplete="one-time-code"
                 :placeholder="t.totp.verifyCodePlaceholder"
                 :disabled="busy"
@@ -337,7 +321,6 @@ async function submitAction(): Promise<void> {
           <div class="form-actions">
             <el-button
               :type="actionMode === 'disable' ? 'danger' : 'primary'"
-              size="large"
               native-type="submit"
               :loading="busy"
             >
@@ -351,7 +334,7 @@ async function submitAction(): Promise<void> {
                     : t.totp.regenSubmit
               }}
             </el-button>
-            <el-button size="large" :disabled="busy" @click="cancelAction">{{ t.totp.cancel }}</el-button>
+            <el-button text :disabled="busy" @click="cancelAction">{{ t.totp.cancel }}</el-button>
           </div>
         </form>
       </section>

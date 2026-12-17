@@ -39,7 +39,7 @@ async function submit(): Promise<void> {
     emit('signedOut', t.password.changedRelogin)
   } catch (caught) {
     if (isUnauthorized(caught)) {
-      emit('signedOut', t.panel.sessionExpired)
+      emit('signedOut', t.auth.sessionExpired)
     } else {
       error.value = errorMessage(caught)
     }
@@ -51,23 +51,21 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <el-card class="settings-card" shadow="never">
-    <div class="section-heading">
-      <p class="eyebrow">{{ t.password.eyebrow }}</p>
-      <h2>{{ t.password.heading }}</h2>
-      <p class="section-description">{{ t.password.description }}</p>
+  <el-card class="settings-card panel-card" shadow="never">
+    <div class="section-head">
+      <h2>{{ t.password.title }}</h2>
     </div>
+    <p class="section-desc">{{ t.password.description }}</p>
     <form class="form-stack" novalidate @submit.prevent="submit">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+      <el-alert v-if="error" class="inline-alert" :title="error" type="error" :closable="false" show-icon />
       <div class="field">
-        <label for="change-current-password">{{ t.password.currentLabel }}</label>
+        <label for="change-current-password">{{ t.password.current }}</label>
         <el-input
           id="change-current-password"
           v-model="currentPassword"
           name="current-password"
           type="password"
           show-password
-          size="large"
           autocomplete="current-password"
           :placeholder="t.password.currentPlaceholder"
           :disabled="busy"
@@ -75,28 +73,26 @@ async function submit(): Promise<void> {
       </div>
       <div class="field-grid">
         <div class="field">
-          <label for="change-new-password">{{ t.password.newLabel }}</label>
+          <label for="change-new-password">{{ t.password.new }}</label>
           <el-input
             id="change-new-password"
             v-model="newPassword"
             name="new-password"
             type="password"
             show-password
-            size="large"
             autocomplete="new-password"
             :placeholder="t.password.newPlaceholder"
             :disabled="busy"
           />
         </div>
         <div class="field">
-          <label for="change-confirm-password">{{ t.password.confirmLabel }}</label>
+          <label for="change-confirm-password">{{ t.password.confirm }}</label>
           <el-input
             id="change-confirm-password"
             v-model="confirmPassword"
             name="confirm-password"
             type="password"
             show-password
-            size="large"
             autocomplete="new-password"
             :placeholder="t.password.confirmPlaceholder"
             :disabled="busy"
@@ -105,7 +101,7 @@ async function submit(): Promise<void> {
       </div>
       <p class="field-hint">{{ t.password.hint }}</p>
       <div class="form-actions">
-        <el-button type="primary" size="large" native-type="submit" :loading="busy">
+        <el-button type="primary" native-type="submit" :loading="busy">
           {{ busy ? t.password.submitting : t.password.submit }}
         </el-button>
       </div>

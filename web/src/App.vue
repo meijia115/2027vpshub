@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElAlert, ElButton, ElCard } from 'element-plus'
+import { ElAlert, ElButton } from 'element-plus'
 import 'element-plus/es/components/alert/style/css'
 import 'element-plus/es/components/button/style/css'
-import 'element-plus/es/components/card/style/css'
 import { ensureAuthContext, getSession } from './api'
 import { zhCN as t } from './locales/zh-CN'
 import type { SessionOverview } from './types'
@@ -20,7 +19,7 @@ const startupError = ref('')
 let idleTimer: number | undefined
 
 function errorText(caught: unknown): string {
-  return caught instanceof Error && caught.message ? caught.message : t.common.loadFailed
+  return caught instanceof Error && caught.message ? caught.message : t.common.genericError
 }
 
 function clearIdleTimer(): void {
@@ -37,7 +36,7 @@ function scheduleIdleTimer(): void {
   idleTimer = window.setTimeout(() => {
     session.value = null
     panelNotice.value = ''
-    flash.value = t.panel.sessionExpired
+    flash.value = t.auth.sessionExpired
     phase.value = 'login'
     void prepareLogin()
   }, seconds * 1000)
@@ -116,38 +115,30 @@ async function onSignedOut(message: string): Promise<void> {
       />
     </template>
 
-    <template v-else>
-      <header class="topbar">
-        <a class="brand" href="./" :aria-label="t.brand">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32" role="presentation">
-              <path d="M5 7l11 19L27 7h-5.7L16 18.3 10.7 7z" fill="currentColor" />
-            </svg>
-          </span>
-          <span class="brand-name">{{ t.brand }}</span>
-        </a>
-        <span class="topbar-note">{{ t.eyebrow }}</span>
-      </header>
+    <main v-else class="auth-stage">
+      <div class="auth-brand" :aria-label="t.brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" role="presentation">
+            <path d="M5 7l11 19L27 7h-5.7L16 18.3 10.7 7z" fill="currentColor" />
+          </svg>
+        </span>
+        <span class="brand-name">{{ t.brand }}</span>
+      </div>
 
-      <main class="main">
-        <div v-if="phase === 'loading'" class="center-state" role="status" aria-live="polite">
-          <span class="loading-spinner" aria-hidden="true"></span>
-          <p>{{ t.common.loading }}</p>
+      <div v-if="phase === 'loading'" class="auth-loading" role="status" aria-live="polite">
+        <span class="loading-spinner" aria-hidden="true"></span>
+        <span>{{ t.auth.loading }}</span>
+      </div>
+
+      <section v-else-if="phase === 'error'" class="auth-card panel-card" role="alert">
+        <div class="auth-card-inner">
+          <h1>{{ t.auth.loadErrorTitle }}</h1>
+          <el-alert :title="startupError" type="error" :closable="false" show-icon />
+          <el-button type="primary" size="large" @click="bootstrap">{{ t.common.retry }}</el-button>
         </div>
+      </section>
 
-        <el-card v-else-if="phase === 'error'" class="auth-card" shadow="never">
-          <div class="auth-card-inner">
-            <span class="eyebrow">{{ t.eyebrow }}</span>
-            <h1>{{ t.common.loadFailed }}</h1>
-            <el-alert :title="startupError" type="error" :closable="false" show-icon />
-            <el-button type="primary" size="large" @click="bootstrap">{{ t.common.retry }}</el-button>
-          </div>
-        </el-card>
-
-        <LoginView v-else-if="phase === 'login'" :flash="flash" @authenticated="onAuthenticated" />
-      </main>
-
-      <footer class="footer">{{ t.footer }}</footer>
-    </template>
+      <LoginView v-else-if="phase === 'login'" :flash="flash" @authenticated="onAuthenticated" />
+    </main>
   </div>
 </template>

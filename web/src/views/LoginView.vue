@@ -28,7 +28,7 @@ async function finish(notice?: string): Promise<void> {
   const session = await getSession()
   if (!session) {
     stage.value = 'password'
-    throw new ApiError(401, 'unauthorized', t.panel.sessionExpired)
+    throw new ApiError(401, 'unauthorized', t.auth.sessionExpired)
   }
   emit('authenticated', session, notice)
 }
@@ -37,7 +37,7 @@ async function submitPassword(): Promise<void> {
   if (busy.value) return
   error.value = ''
   if (!username.value.trim() || !password.value) {
-    error.value = t.login.passwordRequired
+    error.value = t.auth.passwordRequired
     return
   }
   busy.value = true
@@ -62,14 +62,14 @@ async function submitCode(): Promise<void> {
   error.value = ''
   const value = code.value.trim()
   if (!value) {
-    error.value = t.login.codeRequired
+    error.value = t.auth.codeRequired
     return
   }
   busy.value = true
   try {
     const result = await verifySecondFactor(value)
     const notice = result.used_recovery_code
-      ? t.login.recoveryNotice(result.remaining_recovery_codes)
+      ? t.auth.recoveryNotice(result.remaining_recovery_codes)
       : undefined
     await finish(notice)
     code.value = ''
@@ -94,10 +94,9 @@ function backToPassword(): void {
 <template>
   <el-card class="auth-card" shadow="never">
     <div class="auth-card-inner">
-      <div class="auth-intro">
-        <span class="eyebrow">{{ stage === 'password' ? t.login.eyebrow : t.panel.twoFactorLabel }}</span>
-        <h1>{{ stage === 'password' ? t.login.title : t.login.totpTitle }}</h1>
-        <p class="auth-lead">{{ stage === 'password' ? t.login.lead : t.login.totpLead }}</p>
+      <div class="auth-heading">
+        <h1>{{ stage === 'password' ? t.auth.loginTitle : t.auth.totpTitle }}</h1>
+        <p v-if="stage === 'totp'" class="auth-sub">{{ t.auth.totpHint }}</p>
       </div>
 
       <el-alert v-if="flash" class="inline-alert" :title="flash" type="success" :closable="false" />
@@ -105,67 +104,60 @@ function backToPassword(): void {
 
       <form v-if="stage === 'password'" class="form-stack" novalidate @submit.prevent="submitPassword">
         <div class="field">
-          <label for="login-username">{{ t.login.usernameLabel }}</label>
+          <label for="login-username">{{ t.auth.username }}</label>
           <el-input
             id="login-username"
             v-model="username"
             name="username"
-            size="large"
             autocomplete="username"
             autocapitalize="none"
             spellcheck="false"
-            :placeholder="t.login.usernamePlaceholder"
+            :placeholder="t.auth.usernamePlaceholder"
             :disabled="busy"
           />
         </div>
         <div class="field">
-          <label for="login-password">{{ t.login.passwordLabel }}</label>
+          <label for="login-password">{{ t.auth.password }}</label>
           <el-input
             id="login-password"
             v-model="password"
             name="password"
             type="password"
             show-password
-            size="large"
             autocomplete="current-password"
-            :placeholder="t.login.passwordPlaceholder"
+            :placeholder="t.auth.passwordPlaceholder"
             :disabled="busy"
           />
         </div>
-        <el-button class="block-button" type="primary" size="large" native-type="submit" :loading="busy">
-          {{ busy ? t.login.submitting : t.login.submit }}
+        <el-button class="block-button" type="primary" native-type="submit" :loading="busy">
+          {{ busy ? t.auth.submitting : t.auth.submit }}
         </el-button>
       </form>
 
       <form v-else class="form-stack" novalidate @submit.prevent="submitCode">
         <div class="field">
-          <label for="login-code">{{ t.login.codeLabel }}</label>
+          <label for="login-code">{{ t.auth.codeLabel }}</label>
           <el-input
             id="login-code"
             v-model="code"
             name="code"
-            size="large"
             autocomplete="one-time-code"
             autocapitalize="characters"
             spellcheck="false"
             maxlength="40"
-            :placeholder="t.login.codePlaceholder"
+            :placeholder="t.auth.codePlaceholder"
             :disabled="busy"
           />
         </div>
-        <p class="field-hint">{{ t.login.totpHint }}</p>
-        <el-button class="block-button" type="primary" size="large" native-type="submit" :loading="busy">
-          {{ busy ? t.login.submittingCode : t.login.submitCode }}
+        <el-button class="block-button" type="primary" native-type="submit" :loading="busy">
+          {{ busy ? t.auth.submittingCode : t.auth.submitCode }}
         </el-button>
-        <el-button class="block-button muted-button" text size="large" :disabled="busy" @click="backToPassword">
-          {{ t.login.back }}
+        <el-button class="block-button link-button" text :disabled="busy" @click="backToPassword">
+          {{ t.auth.back }}
         </el-button>
       </form>
 
-      <div class="auth-note">
-        <span class="auth-note-dot" aria-hidden="true"></span>
-        <span>{{ t.login.securityNote }}</span>
-      </div>
+      <p class="auth-hint">{{ t.auth.securityHint }}</p>
     </div>
   </el-card>
 </template>

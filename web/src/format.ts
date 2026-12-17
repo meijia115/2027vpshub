@@ -18,7 +18,7 @@ export function formatBytes(bytes: number | null): string {
 
 export function formatRate(bytesPerSecond: number | null): string {
   if (bytesPerSecond === null || !Number.isFinite(bytesPerSecond) || bytesPerSecond < 0) return '—'
-  return `${formatBytes(bytesPerSecond)}/秒`
+  return `${formatBytes(bytesPerSecond)}/s`
 }
 
 export function formatPercent(percent: number | null): string {
@@ -61,19 +61,19 @@ export function architectureLabel(architecture: string): string {
   switch (normalized) {
     case 'amd64':
     case 'x86_64':
-      return '64 位 x86（amd64）'
+      return 'amd64'
     case 'arm64':
     case 'aarch64':
-      return '64 位 ARM（arm64）'
+      return 'arm64'
     case '386':
     case 'x86':
-      return '32 位 x86（386）'
+      return '386'
     case 'arm':
     case 'armv7l':
-      return '32 位 ARM（arm）'
+      return 'arm'
     case '':
     case 'unknown':
-      return '暂不可用'
+      return '—'
     default:
       return architecture
   }
