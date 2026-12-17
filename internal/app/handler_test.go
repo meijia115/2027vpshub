@@ -14,7 +14,7 @@ import (
 
 func fixtureWebFS() fstest.MapFS {
 	return fstest.MapFS{
-		"index.html":             {Data: []byte("<!doctype html><html lang=zh-CN><body>首页骨架标记</body></html>")},
+		"index.html":             {Data: []byte("<!doctype html><html lang=zh-CN><body>中文登录页标记</body></html>")},
 		"favicon.svg":            {Data: []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")},
 		"assets/app-abc123.js":   {Data: []byte("console.log('vpshub')")},
 		"assets/app-abc123.css":  {Data: []byte("body{color:#124e45}")},
@@ -35,8 +35,8 @@ func serveRequest(t *testing.T, handler http.Handler, method, target string) *ht
 }
 
 func TestHealthEndpoint(t *testing.T) {
-	t.Parallel()
-	handler, err := NewHandler("0.1.0-m1.7", fixtureWebFS(), false, discardLogger())
+	panel := newTestPanel(t, nil)
+	handler, err := NewHandler("0.2.0-m2.test", fixtureWebFS(), false, discardLogger(), panel.svc)
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestHealthEndpoint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode health JSON: %v", err)
 	}
-	if payload.Status != "ok" || payload.Service != "vpshub" || payload.Version != "0.1.0-m1.7" {
+	if payload.Status != "ok" || payload.Service != "vpshub" || payload.Version != "0.2.0-m2.test" {
 		t.Fatalf("unexpected health payload: %+v", payload)
 	}
 	if rec := serveRequest(t, handler, http.MethodPost, "/healthz"); rec.Code != http.StatusMethodNotAllowed {
@@ -66,18 +66,22 @@ func TestHealthEndpoint(t *testing.T) {
 	}
 }
 
-func TestHomeAndSecurityHeaders(t *testing.T) {
-	t.Parallel()
-	handler, err := NewHandler("test-version", fixtureWebFS(), false, discardLogger())
-	if err != nil {
-		t.Fatalf("NewHandler: %v", err)
+func TestEntryHomeAndSecurityHeaders(t *testing.T) {
+	panel := newTestPanel(t, nil)
+	handler := panel.handler
+	root := serveRequest(t, handler, http.MethodGet, "/")
+	if root.Code != http.StatusNotFound {
+		t.Fatalf("GET / status = %d, want 404 (login UI must exist only at the configured entry)", root.Code)
 	}
-	rec := serveRequest(t, handler, http.MethodGet, "/")
+	if strings.Contains(root.Body.String(), "中文登录页标记") {
+		t.Fatal("root path exposed the embedded login UI")
+	}
+	rec := serveRequest(t, handler, http.MethodGet, panel.prefix+"/")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
+		t.Fatalf("entry home status = %d, want 200", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "首页骨架标记") {
-		t.Fatal("home page did not serve embedded index.html")
+	if !strings.Contains(rec.Body.String(), "中文登录页标记") {
+		t.Fatal("entry home did not serve embedded index.html")
 	}
 	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
 		t.Fatalf("Content-Type = %q", got)
@@ -91,6 +95,7 @@ func TestHomeAndSecurityHeaders(t *testing.T) {
 		"X-Frame-Options":              "DENY",
 		"Referrer-Policy":              "no-referrer",
 		"Cross-Origin-Resource-Policy": "same-origin",
+		"Cross-Origin-Opener-Policy":   "same-origin",
 	}
 	for header, want := range checks {
 		if got := rec.Header().Get(header); !strings.Contains(got, want) {
@@ -100,21 +105,16 @@ func TestHomeAndSecurityHeaders(t *testing.T) {
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
 		t.Fatalf("HSTS unexpectedly present on plain HTTP handler: %q", got)
 	}
-	secureHandler, err := NewHandler("test-version", fixtureWebFS(), true, discardLogger())
-	if err != nil {
-		t.Fatalf("NewHandler secure: %v", err)
-	}
-	if got := serveRequest(t, secureHandler, http.MethodGet, "/").Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=") {
+	securePanel := newTestPanel(t, func(cfg *testPanelConfig) { cfg.secure = true })
+	secureRec := serveRequest(t, securePanel.handler, http.MethodGet, securePanel.prefix+"/")
+	if got := secureRec.Header().Get("Strict-Transport-Security"); !strings.Contains(got, "max-age=") {
 		t.Fatalf("HSTS missing when HTTPS is enabled: %q", got)
 	}
 }
 
 func TestEmbeddedAssetsAndNotFoundRoutes(t *testing.T) {
-	t.Parallel()
-	handler, err := NewHandler("test-version", fixtureWebFS(), false, discardLogger())
-	if err != nil {
-		t.Fatalf("NewHandler: %v", err)
-	}
+	panel := newTestPanel(t, nil)
+	handler := panel.handler
 	rec := serveRequest(t, handler, http.MethodGet, "/assets/app-abc123.js")
 	if rec.Code != http.StatusOK || rec.Body.String() != "console.log('vpshub')" {
 		t.Fatalf("asset response status=%d body=%q", rec.Code, rec.Body.String())
@@ -128,7 +128,7 @@ func TestEmbeddedAssetsAndNotFoundRoutes(t *testing.T) {
 	if rec := serveRequest(t, handler, http.MethodGet, "/favicon.svg"); rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "image/svg+xml") {
 		t.Fatalf("favicon status=%d Content-Type=%q", rec.Code, rec.Header().Get("Content-Type"))
 	}
-	for _, target := range []string{"/assets/missing.js", "/assets/nested/file.js", "/assets/..%2Findex.html", "/does-not-exist", "/assets/"} {
+	for _, target := range []string{"/assets/missing.js", "/assets/nested/file.js", "/assets/..%2Findex.html", "/does-not-exist", "/assets/", "/assets", panel.prefix, panel.prefix + "/login"} {
 		if rec := serveRequest(t, handler, http.MethodGet, target); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s status = %d, want 404", target, rec.Code)
 		}
@@ -136,7 +136,6 @@ func TestEmbeddedAssetsAndNotFoundRoutes(t *testing.T) {
 }
 
 func TestSafeAssetName(t *testing.T) {
-	t.Parallel()
 	accepted := []string{"index-abc_123.js", "index-DajsCfbV.css", "font.woff2"}
 	for _, name := range accepted {
 		if !safeAssetName(name) {
@@ -151,22 +150,24 @@ func TestSafeAssetName(t *testing.T) {
 	}
 }
 
-func TestNewHandlerRejectsMissingEmbeddedIndex(t *testing.T) {
-	t.Parallel()
-	if _, err := NewHandler("test", fstest.MapFS{}, false, discardLogger()); err == nil {
+func TestNewHandlerRejectsMissingServiceAndEmbeddedIndex(t *testing.T) {
+	if _, err := NewHandler("test", fixtureWebFS(), false, discardLogger(), nil); err == nil {
+		t.Fatal("NewHandler succeeded without an authentication service")
+	}
+	panel := newTestPanel(t, nil)
+	if _, err := NewHandler("test", fstest.MapFS{}, false, discardLogger(), panel.svc); err == nil {
 		t.Fatal("NewHandler succeeded without embedded index.html")
 	}
 }
 
 func TestRecoverPanicsHidesDetailsAndKeepsServing(t *testing.T) {
-	t.Parallel()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	h := &handler{logger: logger}
+	h := &handler{logger: logger, entry: testPanelEntry, entryPrefix: "/" + testPanelEntry}
 	panicking := h.recoverPanics(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("do-not-log-this-sensitive-value")
 	}))
-	rec := serveRequest(t, panicking, http.MethodGet, "/boom")
+	rec := serveRequest(t, panicking, http.MethodGet, "/"+testPanelEntry+"/api/boom")
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", rec.Code)
 	}
@@ -181,5 +182,32 @@ func TestRecoverPanicsHidesDetailsAndKeepsServing(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "do-not-log-this-sensitive-value") {
 		t.Fatal("panic value leaked into logs")
+	}
+	if strings.Contains(logs.String(), testPanelEntry) {
+		t.Fatal("entry path leaked into panic log")
+	}
+}
+
+func TestSafeLogPathNeverIncludesEntryOrUnknownPath(t *testing.T) {
+	h := &handler{entry: testPanelEntry, entryPrefix: "/" + testPanelEntry}
+	cases := map[string]string{
+		"/healthz":                               "/healthz",
+		"/":                                      "/",
+		"/assets/index-abc.js":                   "/assets/{asset}",
+		"/" + testPanelEntry + "/":               "/{entry}/",
+		"/" + testPanelEntry + "/api/auth/login": "/{entry}/api/auth/login",
+		"/" + testPanelEntry + "/api/security/password":      "/{entry}/api/security/password",
+		"/" + testPanelEntry + "/api/session/unknown-secret": "/{entry}/api/{other}",
+		"/" + testPanelEntry + "/some-secret-page":           "/{entry}/{other}",
+		"/" + testPanelEntry + "-guess":                      "/{unmatched}",
+		"/raw-secret-entry/api/session":                      "/{unmatched}",
+	}
+	for path, want := range cases {
+		if got := h.safeLogPath(path); got != want {
+			t.Errorf("safeLogPath(%q) = %q, want %q", path, got, want)
+		}
+		if strings.Contains(h.safeLogPath(path), testPanelEntry) {
+			t.Errorf("safeLogPath(%q) leaked the entry path", path)
+		}
 	}
 }

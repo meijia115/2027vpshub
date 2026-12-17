@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/meijia115/2027vpshub/internal/auth"
 )
 
 func writeSelfSignedCert(t *testing.T) (string, string, *x509.Certificate) {
@@ -73,6 +75,25 @@ func waitForAddress(t *testing.T, ready <-chan net.Addr) string {
 	}
 }
 
+func initializeServerDir(t *testing.T) string {
+	t.Helper()
+	hasher, err := auth.NewHasher(auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltBytes: 16, KeyBytes: 32}, 2)
+	if err != nil {
+		t.Fatalf("auth.NewHasher: %v", err)
+	}
+	policy := auth.DefaultPolicy()
+	policy.IdleTimeoutSeconds = 300
+	policy.AbsoluteTimeoutSeconds = 3600
+	dir := filepath.Join(t.TempDir(), "panel-data")
+	if _, err := auth.Initialize(context.Background(), auth.InitOptions{
+		DataDir: dir, Username: testPanelUsername, Password: testPanelPassword, EntryPath: testPanelEntry,
+		Policy: &policy, Hasher: hasher, Now: (&panelClock{now: time.Now()}).Now,
+	}); err != nil {
+		t.Fatalf("auth.Initialize: %v", err)
+	}
+	return dir
+}
+
 func stopAndWait(t *testing.T, cancel context.CancelFunc, done <-chan error) {
 	t.Helper()
 	cancel()
@@ -91,11 +112,13 @@ func TestRunHTTPSAndGracefulShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan net.Addr, 1)
 	done := make(chan error, 1)
+	dataDir := initializeServerDir(t)
 	go func() {
 		done <- Run(ctx, Config{
 			ListenAddr:      "127.0.0.1:0",
 			TLSCertFile:     certPath,
 			TLSKeyFile:      keyPath,
+			DataDir:         dataDir,
 			ShutdownTimeout: 2 * time.Second,
 		}, "https-test-version", slog.New(slog.NewTextHandler(io.Discard, nil)), ready)
 	}()
@@ -134,7 +157,7 @@ func TestRunHTTPSAndGracefulShutdown(t *testing.T) {
 		t.Fatalf("HSTS header missing: %q", got)
 	}
 
-	home, err := client.Get("https://" + addr + "/")
+	home, err := client.Get("https://" + addr + "/" + testPanelEntry + "/")
 	if err == nil {
 		homeBody, _ := io.ReadAll(home.Body)
 		_ = home.Body.Close()
@@ -143,6 +166,16 @@ func TestRunHTTPSAndGracefulShutdown(t *testing.T) {
 		}
 	} else {
 		t.Errorf("HTTPS home request: %v", err)
+	}
+	root, err := client.Get("https://" + addr + "/")
+	if err != nil {
+		t.Errorf("HTTPS root request: %v", err)
+	} else {
+		_, _ = io.Copy(io.Discard, root.Body)
+		_ = root.Body.Close()
+		if root.StatusCode != http.StatusNotFound {
+			t.Errorf("HTTPS root status = %d, want 404", root.StatusCode)
+		}
 	}
 	stopAndWait(t, cancel, done)
 
@@ -155,8 +188,9 @@ func TestRunHTTP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan net.Addr, 1)
 	done := make(chan error, 1)
+	dataDir := initializeServerDir(t)
 	go func() {
-		done <- Run(ctx, Config{ListenAddr: "127.0.0.1:0", ShutdownTimeout: time.Second}, "http-test-version", slog.New(slog.NewTextHandler(io.Discard, nil)), ready)
+		done <- Run(ctx, Config{ListenAddr: "127.0.0.1:0", DataDir: dataDir, ShutdownTimeout: time.Second}, "http-test-version", slog.New(slog.NewTextHandler(io.Discard, nil)), ready)
 	}()
 	addr := waitForAddress(t, ready)
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -183,6 +217,7 @@ func TestRunRejectsInvalidConfiguration(t *testing.T) {
 		cfg  Config
 	}{
 		{"empty listen", Config{}},
+		{"missing data dir", Config{ListenAddr: "127.0.0.1:0"}},
 		{"cert without key", Config{ListenAddr: "127.0.0.1:0", TLSCertFile: "only-cert.pem"}},
 		{"key without cert", Config{ListenAddr: "127.0.0.1:0", TLSKeyFile: "only-key.pem"}},
 		{"negative timeout", Config{ListenAddr: "127.0.0.1:0", ShutdownTimeout: -time.Second}},

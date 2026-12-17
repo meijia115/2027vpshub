@@ -11,18 +11,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/meijia115/2027vpshub/internal/auth"
 	"github.com/meijia115/2027vpshub/web"
 )
 
 const defaultShutdownTimeout = 10 * time.Second
 
-// Config describes one panel listener. TLS is enabled only when both TLS files
-// are supplied. Binding privileged ports such as 80/443 is intentionally not
-// part of M1 and is never done by default.
+// Config describes one panel listener and the already-initialized local state
+// directory. TLS is enabled only when both TLS files are supplied. Binding
+// privileged ports such as 80/443 is intentionally not part of M2 and is never
+// done by default.
 type Config struct {
 	ListenAddr      string
 	TLSCertFile     string
 	TLSKeyFile      string
+	DataDir         string
 	ShutdownTimeout time.Duration
 }
 
@@ -49,16 +52,28 @@ func Run(ctx context.Context, cfg Config, version string, logger *slog.Logger, r
 	if tlsEnabled && (cfg.TLSCertFile == "" || cfg.TLSKeyFile == "") {
 		return errors.New("both TLS certificate and key files are required to enable HTTPS")
 	}
+	if strings.TrimSpace(cfg.DataDir) == "" {
+		return errors.New("data directory is required; initialize the panel with 'vpshub init' first")
+	}
 
 	tlsConfig, err := loadTLSConfig(cfg.TLSCertFile, cfg.TLSKeyFile)
 	if err != nil {
 		return err
 	}
+	service, err := auth.Open(ctx, auth.OpenOptions{DataDir: cfg.DataDir, Logger: logger})
+	if err != nil {
+		return fmt.Errorf("open initialized panel state: %w", err)
+	}
+	defer func() {
+		if closeErr := service.Close(); closeErr != nil {
+			logger.Error("close panel state failed", "error", closeErr)
+		}
+	}()
 	webFS, err := web.Dist()
 	if err != nil {
 		return fmt.Errorf("open embedded frontend: %w", err)
 	}
-	publicHandler, err := NewHandler(version, webFS, tlsEnabled, logger)
+	publicHandler, err := NewHandler(version, webFS, tlsEnabled, logger, service)
 	if err != nil {
 		return err
 	}

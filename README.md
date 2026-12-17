@@ -2,49 +2,28 @@
 
 VPS Hub 是面向零代码基础用户的轻量 VPS 运维、建站与网盘控制面板。项目按 `vps_hub_v2.md`（v2.0，2026-12-17）分阶段交付，代码采用 [MIT 许可证](LICENSE)。
 
-> **当前状态：M1（新项目骨架 + 签名发布底座）已完成，并通过首次线上发布验收（2026-12-17）。**
-> 最新成功发布 `0.1.0-m1.2`：GitHub Actions 全部 6 个作业通过，Alwaysdata 主源与 GitHub Release 兜底已实际下载、验签并核对 SHA-256 与大小。详见[验证与上线验收报告](docs/M1_TEST_REPORT.md)。
+> **当前状态：M2（面板安全基座与管理员登录）已在审查分支 `m2-auth-foundation` 完成实现和本地验收，等待项目负责人评审；尚未合并到 `main`，未发布 M2 版本，也没有替换 Alwaysdata 或 GitHub 上的 M1 线上产物。**
+>
+> `main` 仍是通过独立上线验收的 M1 线，最新线上版本 `0.1.0-m1.2`（Linux amd64 空载 RSS 7.64 MiB）。M2 的测试、资源与安全说明见 [M2 验证与交付报告](docs/M2_TEST_REPORT.md) 和 [ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)。只读 CI 运行 [49997865752](https://github.com/meijia115/2027vpshub/actions/runs/49997865752) 全部步骤成功，Linux amd64 空载 RSS 实测 **32,160 KiB（31.41 MiB）**，低于未放宽的 80 MiB 门禁；竞态测试通过。
+>
+> 审查分支：<https://github.com/meijia115/2027vpshub/tree/m2-auth-foundation>。只读 CI 工作流 `m2-checks.yml` 只在审查分支/PR 上跑测试与 Linux RSS 门禁，不含发布步骤、不读取任何发布密钥。
 
-`main` 已是新仓库默认分支；`m1-foundation` 保留为同一代码线的审查分支。当前 Release：<https://github.com/meijia115/2027vpshub/releases/tag/registry-v1>，最新运行：<https://github.com/meijia115/2027vpshub/actions/runs/49989782736>。
+## M2 交付了什么
 
-2026-12-17 已完成一次**未上线前密钥轮换**：第一把私钥在尚未配置 Secrets、尚未发布前丢失且无法恢复，旧公钥作废；当前公钥指纹（SPKI DER 的 SHA-256 前 16 位）为 `c0f641fea4698e12`。新私钥已由项目所有者离线备份、配置到 GitHub Secrets，并已清理本机临时文件；未入库、未出现在日志中，详见[验证与上线验收报告](docs/M1_TEST_REPORT.md)。
+- **本机显式初始化**：`vpshub init` 创建全新数据目录和管理员；没有默认账号或默认密码可供直接使用。交互式密码输入不回显，自动化用 `--password-stdin`；密码只存 Argon2id 哈希。入口路径留空则生成 144 位随机路径。
+- **持久化安全状态**：纯 Go 嵌入式 SQLite（`modernc.org/sqlite`）、版本化迁移和 SQL 校验和、事务回滚、迁移前一致性备份、私有限制文件权限；`master.key` 与 `panel.db` 分开保存。TOTP 密钥用 AES-256-GCM 加密，恢复码只存带主密钥的 HMAC 摘要。
+- **管理员认证**：Argon2id（`m=19456 KiB,t=2,p=1`，最多 2 个并发派生）+ 恒定时间验证；未知账号也走 dummy 验证，错误提示不暴露账号是否存在。修改密码撤销所有旧会话。
+- **会话与请求防护**：256 位随机服务端会话（数据库只存 SHA-256）、`HttpOnly`/`SameSite=Strict`/限定 Path 的 Cookie（HTTPS 时 `Secure`）、登录总是换新会话、空闲/绝对过期、退出/改密/关闭 2FA 后服务端失效。所有写 API 统一校验同源 `Origin`/`Referer` 与 CSRF（预认证登录用签名 double-submit，已认证用服务端派生 token）；JSON-only、无 CORS、无外部 CDN。
+- **入口与匿名面**：根路径 `GET /` 返回 404；登录页面、API 只在配置的随机/自定义 `/<入口>/` 下。匿名只开放必要静态资源、健康检查、入口首页与登录两步；其余 API（包括未知路径）未认证一律 401。
+- **防爆破与审计**：账号+来源、账号全局、来源全局三层临时锁定，自动过期不永久锁死；成功/失败/锁定/改密/2FA 变更/恢复码使用/退出写 SQLite 审计与结构化日志，日志不记录密码、Cookie、Token、TOTP 密钥/动态码或恢复码；路径日志用 `/{entry}` 脱敏。保留可插拔 `AlertSink` 事件接口，M2 不实现 SMTP。
+- **TOTP 二步验证**：RFC 6238 兼容（6 位、30 秒、SHA-1、±1 步长）；未确认的待绑定状态不算启用、不影响密码登录；确认成功才启用并一次性展示 10 个恢复码；记录已用步长防重放；恢复码单次使用并显示剩余数量；重新生成使旧码全部失效；关闭/重新生成/改密均要求重新验证。`Service.EmergencyResetTOTP` 是留给未来 `vps_reset` 的本机特权接口，**没有任何 HTTP 路由**。
+- **中文最小界面**：登录页、密码 + 动态码/恢复码两步登录、受保护的最小欢迎与安全状态页、修改密码、TOTP 扫码/手动密钥绑定、一次性恢复码、重新生成恢复码、关闭 2FA。延续 M1 干净中文风格，Element Plus 组件按需引入，二维码由后端本地生成，无外部字体/CDN/统计脚本。
 
-M1 只交付底座。面板目前**没有登录、2FA、权限控制或任何管理功能**，默认只监听本机 `127.0.0.1`，不能直接暴露到公网；这些安全能力属于后续里程碑。
+**M2 明确未做**：一键安装脚本、systemd 单元、证书生成、80/443/8443 监听、Xray/Caddy、网站/代理/网盘/保活/备份/商城/在线升级、SMTP、Captcha、完整 `vps_openip` / `vps_reset` CLI、网页修改账号/入口/会话策略界面。以上属于后续阶段；M2 仍默认只监听 `127.0.0.1:10443`，当前不应直接公网裸露。
 
-## M1 交付了什么
+## M2 本地使用
 
-- **Go 最小面板**：纯标准库、单静态二进制；启动时可选择 HTTP 或 HTTPS；提供 `GET /healthz`、极简中文首页、安全响应头、请求日志和优雅退出。
-- **嵌入式前端**：Vue 3 + TypeScript 严格模式 + Vite + Element Plus；只按需引入 `ElAlert`、`ElCard`、`ElTag` 三个组件，生产资源通过 `go:embed` 放进二进制。目标 VPS 运行面板不需要 Node、pnpm、Python 或前端源码。
-- **全新签名信任根**：`keys/registry_ed25519_public.pem` 是唯一公钥源，既被 Go 的 `keys` 包静态嵌入，也由 Node 签名工具读取。面板验签入口在 `internal/registry`；M1 只提供验签原语，不包含下载或自动升级。
-- **签名发布流水线**：`.github/workflows/registry.yml` 构建前端和 `linux/amd64`、`linux/arm64` 面板，生成清单、Ed25519 签名、`SHA256SUMS`，先发 GitHub Release 兜底镜像，再通过显式 FTPS 上传 Alwaysdata 并回读验证，最后独立从主源 HTTPS 下载再验一次。
-- **离线自动化测试**：覆盖 HTTP/HTTPS 真实监听与退出、清单字段与危险输入、原始字节签名验签、校验和、FTPS 调用顺序、上传失败、回读不一致与重试耗尽等。
-
-## 目录说明
-
-| 路径 | 用途 |
-| --- | --- |
-| `cmd/vpshub/` | Linux 面板主程序入口 |
-| `internal/app/` | 路由、安全头、静态资源、HTTP/HTTPS 监听、优雅退出 |
-| `internal/registry/` | 内置公钥的 Go 验签入口；后续升级逻辑的信任边界 |
-| `internal/buildinfo/` | 构建时注入的版本、提交、构建时间 |
-| `keys/` | 公开的 Ed25519 公钥（可公开）和内嵌入口；绝不包含私钥 |
-| `web/` | Vue 前端源码、依赖锁定、Vite 配置和内嵌入口 |
-| `scripts/lib/ed25519.mjs` | Node 签名/验签/密钥格式校验工具 |
-| `scripts/plan_panel.py` | 生成 `vpshub` 的发布计划片段；后续各采集器在这里并行扩展 |
-| `scripts/finalize_manifest.py` | 通用清单生成器：校验计划、从磁盘字节计算 SHA-256 与大小 |
-| `scripts/sign_manifest.mjs`、`verify_manifest.mjs` | 对清单原始字节签名、验签 |
-| `scripts/make_checksums.py` | 只为清单声明的资产、清单和签名生成 `SHA256SUMS` |
-| `scripts/publish_alwaysdata.py` | 必需成功的显式 FTPS 主源上传与回读 |
-| `scripts/verify_release.mjs` | 独立验证本地目录或 Alwaysdata HTTPS 上的完整发布 |
-| `scripts/tests/` | Python、Node 离线测试；只用临时测试密钥和本机回环 HTTP |
-| `.github/workflows/registry.yml` | 唯一发布工作流 |
-| `docs/` | 工程决定（ADR）与真实验证报告 |
-
-## 本地开发与测试
-
-开发机需要 Go 1.27.5、Node.js 24（最低 22.12）、pnpm 11.28.5、Python 3.12。它们只用于开发和 CI，不是面板在 VPS 上的运行依赖。
-
-前端产物不入库，因此**先构建前端，再跑 Go 测试/编译**：
+开发机需要 Go 1.27.5、Node.js 24（最低 22.12）、pnpm 11.28.5、Python 3.12；它们只用于开发和 CI，不是面板在目标 VPS 上的运行依赖。
 
 ```bash
 cd web
@@ -52,101 +31,124 @@ pnpm install --frozen-lockfile
 pnpm build
 cd ..
 
+# Windows 下输出名可用 vpshub.exe；以下为 Linux/macOS 写法
+go build -o vpshub ./cmd/vpshub
+
+# 数据目录必须尚不存在；终端会提示两次输入密码，输入不回显
+./vpshub init --data-dir /tmp/vpshub-data --username admin --entry-path my-local-entry-123
+
+# 启动后打开初始化输出中打印的入口地址；默认只监听本机回环
+./vpshub serve --data-dir /tmp/vpshub-data --listen 127.0.0.1:10443
+```
+
+- 入口留空（不传 `--entry-path`）会生成 24 字符随机入口并在初始化输出中打印一次；请像密码一样保管，不要贴到公开场合。
+- 也可用 `--password-stdin` 从标准输入读取一行密码供自动化/测试使用，不要把真实密码写在命令参数或 Shell 历史中。
+- 可选安全策略（均有安全默认值，超出允许范围会在初始化时拒绝，不创建任何数据）：`--idle-timeout`（默认 30m，5m–24h）、`--absolute-timeout`（默认 12h，1h–7d）、`--lockout-threshold`（默认 5，2–20）、`--lockout-duration`（默认 15m）、`--failure-window`（默认 15m）、`--max-otp-attempts`（默认 5，3–10）。
+- 重复运行 `init` 或指向已有目录会被拒绝，不会覆盖原有管理员/数据。服务启动时如果缺少 `master.key` 会直接失败，不会自动重新生成。
+- 本地 HTTPS 可显式传 `--tls-cert` 与 `--tls-key`（必须成对）。M2 **不生成/管理证书、不监听 80/443/8443**；HTTPS 模式下会话/预认证/挑战 Cookie 自动带 `Secure`，并发送 HSTS；普通 HTTP 仅用于回环开发测试。
+
+健康检查与边界可手工验证：
+
+```bash
+curl -i http://127.0.0.1:10443/healthz          # 200，no-store，不含敏感信息
+curl -i http://127.0.0.1:10443/                # 404，不暴露登录界面
+curl -i http://127.0.0.1:10443/<入口>/           # 200，中文登录 SPA
+curl -i http://127.0.0.1:10443/<入口>/api/session # 未登录：401
+```
+
+匿名端点与受保护端点清单、Cookie/CSRF/限速/TOTP 防重放设计见 [ADR-0003](docs/adr/0003-m2-auth-security-foundation.md)。
+
+## 本地开发与测试（M2）
+
+先构建前端，再跑 Go 测试（Go 通过 `go:embed` 嵌入 `web/dist`）：
+
+```bash
+cd web
+pnpm install --frozen-lockfile
+pnpm build
+cd ..
+
+gofmt -l cmd internal keys web/embed.go
 go vet ./...
-go test ./...
-# 有 C 编译器的环境可再跑：go test -race ./...
+go test -count=1 ./...
+# 有 C 编译器的环境：go test -race -count=1 ./...
 
 python3 -m compileall -q scripts
 python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 node --test scripts/tests/test_signing.mjs scripts/tests/test_release.mjs
 ```
 
-本机启动 HTTP 骨架：
+本机 Windows 验证环境没有 C 编译器，`-race` 由 Linux CI（`m2-checks.yml`）运行并把结果写入 [M2 验证报告](docs/M2_TEST_REPORT.md)；在结果出来前不能把未运行的检查写成通过。测试只用临时数据目录、临时密码/测试密钥与本机回环服务，不读取任何真实签名私钥、FTP 账密或生产数据。
 
-```bash
-go run ./cmd/vpshub --listen 127.0.0.1:10443
-# 另开终端
-curl http://127.0.0.1:10443/healthz
-# {"status":"ok","service":"vpshub","version":"0.1.0-dev"}
-```
+## 目录说明
 
-启用 HTTPS（自签证书或正式证书均可，由后续安装流程生成/管理；不要把私钥提交到仓库）：
-
-```bash
-go run ./cmd/vpshub --listen 127.0.0.1:10443 --tls-cert /path/to/cert.pem --tls-key /path/to/key.pem
-```
-
-参数：`--listen`（默认 `127.0.0.1:10443`）、`--tls-cert`、`--tls-key`（必须成对给出，不提供则为 HTTP）、`--shutdown-timeout`（默认 `10s`）、`--version`。M1 **不监听 80/443/8443**：TCP 80 的 Go HTTP 引导入口和 ACME 验证属于二期，443 永远归 Xray、8443 归 Caddy，底座不使用这些端口。
-
-HTTPS 模式至少 TLS 1.2，自动发送 HSTS；HTTP 模式不发送 HSTS。首页资源带 CSP、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy` 等响应头，前端资源带内容哈希并长期缓存，HTML 使用 `no-cache`。
-
-## 发布契约（M1）
-
-### 清单
-
-`dist/deps-manifest.json` 是 UTF-8 JSON，`schema_version: 1`，字段遵循 v2.0 §6.2：
-
-- 顶层：`schema_version`、`snapshot_tag`、`sequence`、`issued_at`、`synced_at`、`packages`。
-- 每个包：`slug`、`display_name`、`repo`、`version`、`policy`、`upgrade`、`synced_at`、`assets`。
-- 每个资产键是 `amd64`、`arm64` 或 `noarch`，值为 `filename`、`sha256`、`size`。
-- M1 实际包含 `slug: "vpshub"`、`policy: "semver"`、`upgrade: true`，资产为两个静态 Linux 二进制。`policy` 允许 `pinned`、`latest`、`semver`，只是版本策略声明，不改变 v2.0 的升级白名单。
-- 未来采集器只需产出同格式的包描述并合并进计划；安装脚本作为 `vpshub` 包的 `noarch` 资产或独立包加入，不需要改签名和上传格式。本里程碑**没有**伪造一个尚不能安装系统的安装脚本。
-
-### 签名、校验和、上传顺序
-
-- `deps-manifest.sig` 是 **64 字节 Ed25519 签名值的标准 Base64 单行 + LF**；签名对象是 `deps-manifest.json` 的原始字节，不是重新序列化后的 JSON。
-- 签名前会先确认环境里的私钥与仓库公钥是同一对，避免“用错钥匙还发布成功”。签名结果必须先用仓库公钥验签，之后才生成 `SHA256SUMS`。
-- `SHA256SUMS` 只覆盖清单实际声明的资产、`deps-manifest.json` 和 `deps-manifest.sig`，按文件名排序；`dist/` 中其他临时文件绝不会被夹带上传。
-- **Alwaysdata 上传顺序**：全部资产 → `deps-manifest.sig` → `deps-manifest.json` → `SHA256SUMS`。先放新签名再放新清单，可避免客户端短暂看到“新清单 + 旧签名”；若期间读不到匹配文件，验签失败即保留旧状态。每个文件先写到同目录的隐藏临时名，再改名，并逐个通过 FTP 回读；全部结束后再经公开 HTTPS 逐个回读比对。超过重试次数仍不一致则整个工作流失败。
-- `publish_alwaysdata.py` **没有跳过开关**。缺少 `ALWAYSDATA_FTP_USER` / `ALWAYSDATA_FTP_PASSWORD`、上传/改名/回读失败、公开 HTTPS 内容不一致都会以非零退出。工作流还有一个前置 `preflight` 作业，在任何发布前直接报缺少哪些 Secret；发布作业不写“失败也继续”。
-- 工作流最后还有一个独立 `verify-primary` 作业：从 Alwaysdata 重新下载清单与签名，先用仓库公钥验签，再解析清单，逐个下载资产核对 SHA-256 与字节大小。这样“上传脚本自己说成功”不算数。
-
-版本与标签：工作流版本为 `0.1.0-m1.<GitHub run_number>`（语义化预发布版本），滚动 Release 标签为 `registry-v1`，`sequence` 取发布时的 Unix 秒并依靠工作流并发组串行，保证递增。GitHub Release 是兜底镜像；M1 还没有运行时下载器，后续下载器在主源失败时必须用中文说明原因并取得用户明确同意，才可访问 GitHub，禁止静默切源。
-
-### 签名工具的边界
-
-`scripts/lib/ed25519.mjs` 只接受一行 Base64 的 PKCS#8 PEM 作为 `REGISTRY_SIGNING_KEY`，拒绝原始多行 PEM、错误填充、非 Ed25519 密钥和与仓库公钥不匹配的私钥。所有错误信息与日志都不会回显环境变量或密钥内容。测试只生成临时密钥，不读取真实私钥。
-
-## GitHub 仓库配置
-
-在 `https://github.com/meijia115/2027vpshub` → **Settings → Secrets and variables → Actions** 配置。值只能由项目所有者本人粘贴，**不要发到对话、Issue、提交、日志或截图中**。
-
-### Secrets（三个都必需）
-
-| 名称 | 内容 |
+| 路径 | 用途 |
 | --- | --- |
-| `REGISTRY_SIGNING_KEY` | 全新 Ed25519 私钥 PKCS#8 PEM 的 Base64，**一整行**。不放引号、不加代码块、不加说明文字。 |
-| `ALWAYSDATA_FTP_USER` | 对 Alwaysdata 站点根目录有写权限的 FTP 用户名 |
-| `ALWAYSDATA_FTP_PASSWORD` | 该 FTP 用户的密码 |
+| `cmd/vpshub/` | 面板入口：`init` 本机初始化、`serve` 监听/优雅退出、`version` |
+| `internal/store/` | SQLite 打开/PRAGMA、私有限制、版本化迁移与迁移前一致性备份 |
+| `internal/vault/` | 0600 主密钥创建/读取、AES-256-GCM、域分离 HMAC |
+| `internal/auth/` | 口令/策略、会话、CSRF 预认证、限速审计、TOTP/恢复码与本机应急接口 |
+| `internal/app/` | HTTP 路由、同源/CSRF 中间件、Cookie、静态资源、安全响应头、脱敏日志 |
+| `internal/registry/`、`keys/` | M1 签名公钥内嵌与验签原语（未改） |
+| `web/` | Vue 3 + TypeScript 严格模式 + Vite + Element Plus 源码与 `embed` 入口 |
+| `docs/adr/0001…0002`、`docs/M1_TEST_REPORT.md` | M1 发布底座/骨架/线上验收历史记录（保持原样） |
+| `docs/adr/0003-m2-auth-security-foundation.md`、`docs/M2_TEST_REPORT.md` | M2 设计决定、依赖与资源/测试/验收报告 |
+| `.github/workflows/registry.yml` | 唯一发布工作流：只更新 M2 版本前缀与冒烟初始化步骤，验签/Alwaysdata 强制逻辑未变；在 `main` 上触发，审查分支推送不会运行它 |
+| `.github/workflows/m2-checks.yml` | 只读审查 CI：前端类型检查/构建、gofmt/vet/测试/race、M1 离线回归、Linux 静态二进制与 80 MiB RSS 门禁；无发布步骤/无 Secrets |
+| `scripts/` | M1 签名、清单、校验和、发布与独立验签脚本，及只读 CI 辅助诊断；运行时面板完全不依赖它们 |
 
-### Variables（可选，留空用默认值）
+## 发布契约（M1，保持有效）
 
-| 名称 | 默认值 | 说明 |
+`main` 的签名发布链仍以 Alwaysdata 为主源、GitHub 为兜底；M2 没有改这条链的验签、哈希、强制上传或回读逻辑，也没有运行/触发它。
+
+### 清单与签名
+
+- `dist/deps-manifest.json` 是 UTF-8 JSON，`schema_version: 1`，字段遵循 v2.0 §6.2：顶层 `schema_version`、`snapshot_tag`、`sequence`、`issued_at`、`synced_at`、`packages`；每包 `slug`、`display_name`、`repo`、`version`、`policy`、`upgrade`、`synced_at`、`assets`。面板包 `slug: "vpshub"`、`policy: "semver"`、`upgrade: true`，资产为 `amd64`、`arm64` 静态 Linux 二进制。
+- `deps-manifest.sig` 是 64 字节 Ed25519 签名值的标准 Base64 单行 + LF，签名对象是清单**原始字节**。签名前确认私钥与仓库公钥为同一对；签名后先用仓库公钥验签，再生成 `SHA256SUMS`。
+- `SHA256SUMS` 只覆盖清单实际声明的资产、`deps-manifest.json`、`deps-manifest.sig`，按文件名排序；上传器再次核对清单/签名/校验和/资产并拒绝多余或缺失文件。
+- **Alwaysdata 上传顺序**：全部资产 → `deps-manifest.sig` → `deps-manifest.json` → `SHA256SUMS`；每个文件先写隐藏临时名再改名，先 FTPS 回读、全部结束后再公开 HTTPS 回读。缺 `ALWAYSDATA_FTP_USER`/`ALWAYSDATA_FTP_PASSWORD`、上传/改名/回读失败、公开 HTTPS 内容不一致都会使工作流失败；没有跳过开关。最后独立 `verify-primary` 作业重新从 Alwaysdata 下载、验签并核对每个资产 SHA-256 与大小。
+- 版本/标签：M2 代码合并后若评审通过并发布，发布工作流版本将为 `0.2.0-m2.<run_number>`；滚动 Release 标签仍 `registry-v1`。**当前线上仍是 M1 的 `0.1.0-m1.2`，本次没有发布新版本。**
+- 切源红线：运行时/安装器默认只访问 Alwaysdata 主源；主源失败时必须用中文说明原因并取得用户明确同意后才可访问 GitHub 兜底，脚本禁止静默切源。M2 没有实现运行时下载器，这条规则未被违反。
+
+### 当前内置公钥
+
+唯一公钥源 `keys/registry_ed25519_public.pem`，SPKI DER 的 SHA-256 前 16 位指纹 `c0f641fea4698e12`。M1 线上验收、轮换历史与原公钥哈希见 [M1 验证与上线验收报告](docs/M1_TEST_REPORT.md)。私钥只存 GitHub Secret 与所有者离线备份；**任何私钥、FTP 账密、新 Secrets 都不应出现在代码、日志、测试夹具、文档或对话中**。
+
+## GitHub 仓库配置（沿用 M1）
+
+在 `https://github.com/meijia115/2027vpshub` → **Settings → Secrets and variables → Actions**。值只由项目所有者本人粘贴，**不要发到对话、Issue、提交、日志或截图**。
+
+| 类型 | 名称 | 用途 |
 | --- | --- | --- |
-| `ALWAYSDATA_FTP_HOST` | `ftp-guitu.alwaysdata.net` | Alwaysdata 的 FTP 主机名 |
-| `ALWAYSDATA_FTP_PORT` | `21` | 当前上传器实现的是**显式 FTPS（AUTH TLS / STARTTLS）**；默认 21。不要填需要隐式 TLS 的 990。 |
-| `ALWAYSDATA_REMOTE_DIR` | `www` | FTP 登录目录下的相对路径，对应网站根目录；不得含 `..` 或绝对路径 |
-| `PUBLIC_BASE_URL` | `https://guitu.alwaysdata.net` | 上传后公开 HTTPS 回读和独立验签的基地址；生产必须 HTTPS |
+| Secret | `REGISTRY_SIGNING_KEY` | Ed25519 私钥 PKCS#8 PEM 的一行 Base64；发布签名用 |
+| Secret | `ALWAYSDATA_FTP_USER` | 对 Alwaysdata 站点根目录有写权限的 FTP 用户名 |
+| Secret | `ALWAYSDATA_FTP_PASSWORD` | 该 FTP 用户密码 |
+| Variable | `ALWAYSDATA_FTP_HOST` | 默认 `ftp-guitu.alwaysdata.net` |
+| Variable | `ALWAYSDATA_FTP_PORT` | 默认 `21`，显式 FTPS（STARTTLS）；不要填隐式 TLS 的 990 |
+| Variable | `ALWAYSDATA_REMOTE_DIR` | 默认 `www`，对应网站根目录；不得含 `..` 或绝对路径 |
+| Variable | `PUBLIC_BASE_URL` | 默认 `https://guitu.alwaysdata.net`；独立回读/验签基地址，生产必须 HTTPS |
 
-M1 的私钥内容与私钥文件位置**绝不记录在仓库中**，只在交接消息与受保护的本机临时目录出现；公开指纹与轮换记录可以入库。需要轮换密钥时，先在受保护的仓库外新建目录并用 `scripts/generate_registry_key.mjs` 生成新对，将新公钥原子替换到仓库、同步更新 Go/Node 测试里的指纹并走正常评审与发布；生成脚本拒绝覆盖已有文件，也从不打印私钥。
+M2 没有新增或读取任何 Secrets。`m2-checks.yml` 明确只有 `contents: read`，不引用 `secrets.*`，无法发布。
 
-## 首次发布记录与后续发布
+## 发布记录与后续步骤
 
-首次发布前，项目所有者已停用旧项目写入并清理旧站点、配置三个 Secrets、离线备份新私钥并明确确认。2026-12-17 首次手动派发与前两次真实发布均成功；最新 `0.1.0-m1.2` 包含 Linux amd64 空载 RSS 门禁（实测 7.64 MiB，超过 80 MiB 会让流水线失败）。
+M1 最新成功线上版本为 `0.1.0-m1.2`，两次真实发布/独立验签记录在 [M1 报告](docs/M1_TEST_REPORT.md)。其后 `main` 没有新的发布提交。
 
-后续发布：
+M2 评审与后续合并流程：
 
-1. 通过评审后把代码或工作流改动推送到 `main`，或在 GitHub 仓库 `Actions → Build signed registry snapshot → Run workflow` 手动运行；同一时间只允许一个发布会话。
-2. 不需要重填 Secrets；它们由 GitHub 加密保存。若轮换密钥，必须重新离线备份新私钥、更新对应测试中的公开指纹并经评审后才可发布，旧私钥按作废处理。
-3. 每次检查 `preflight`、`verify`、两个 `binaries`、`publish`、`verify-primary` 全部通过；从 Alwaysdata 下载并独立验签是验收的一部分。最新状态和本次发布的原始哈希以[验证与上线验收报告](docs/M1_TEST_REPORT.md)为准。
+1. 在审查分支 `m2-auth-foundation` 评审代码、ADR、M2 报告和只读 CI 结果；发现的问题在本分支修复，不直接推送发布路径到 `main`。
+2. 评审通过前，不合并、不手动派发发布工作流、不替换 Alwaysdata 主源或 GitHub Release 产物。
+3. 项目负责人验收后如需合并到 `main`，合并提交会按现有规则触发 `registry.yml` 发布 `0.2.0-m2.<run_number>`；签名与 Alwaysdata 上传/回读/独立验签必须全部成功，才算 M2 线上验收完成。此步骤由验收决定，本轮未执行。
 
 ## 工程决定与延伸阅读
 
 - [ADR-0001：M1 签名发布底座](docs/adr/0001-m1-signed-release-foundation.md)
 - [ADR-0002：M1 最小 Go 面板与低资源基线](docs/adr/0002-m1-panel-skeleton.md)
+- [ADR-0003：M2 持久化配置、管理员认证与安全基座](docs/adr/0003-m2-auth-security-foundation.md)
 - [M1 验证与上线验收报告](docs/M1_TEST_REPORT.md)
+- [M2 验证与交付报告](docs/M2_TEST_REPORT.md)
 - 需求基线：工作目录上一级的 `vps_hub_v2.md`，不在本仓库内修改。
 
 ## 许可证
 
-本项目代码采用 [MIT License](LICENSE)。前端及构建依赖沿用各自许可证，均只用于构建期，不把第三方源码复制进本项目。
+本项目代码采用 [MIT License](LICENSE)。第三方 Go 模块与前端构建依赖沿用各自许可证（详见 ADR-0003），不把第三方源码复制进本项目。

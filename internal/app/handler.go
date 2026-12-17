@@ -1,4 +1,4 @@
-// Package app wires the minimal M1 VPS Hub HTTP surface.
+// Package app wires the M2 VPS Hub HTTP surface.
 package app
 
 import (
@@ -12,24 +12,37 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/meijia115/2027vpshub/internal/auth"
 )
 
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 
 type handler struct {
-	version string
-	webFS   fs.FS
-	assets  fs.FS
-	index   []byte
-	secure  bool
-	logger  *slog.Logger
+	version     string
+	webFS       fs.FS
+	assets      fs.FS
+	index       []byte
+	secure      bool
+	logger      *slog.Logger
+	svc         *auth.Service
+	entry       string
+	entryPrefix string
 }
 
-// NewHandler builds the M1 routes: health, embedded home page, and its hashed
-// frontend assets. It deliberately exposes no management API yet.
-func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger) (http.Handler, error) {
+// NewHandler builds the M2 surface: a health probe, embedded hashed assets, and
+// one configured entry path whose UI and API share a strict same-origin/CSRF
+// policy. No default admin route or unauthenticated management endpoint exists.
+func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger, svc *auth.Service) (http.Handler, error) {
+	if svc == nil {
+		return nil, errors.New("authentication service is required")
+	}
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	entry := svc.EntryPath()
+	if err := auth.ValidateEntryPath(entry); err != nil {
+		return nil, fmt.Errorf("invalid configured entry path: %w", err)
 	}
 	index, err := fs.ReadFile(webFS, "index.html")
 	if err != nil {
@@ -40,27 +53,54 @@ func NewHandler(version string, webFS fs.FS, secure bool, logger *slog.Logger) (
 		return nil, fmt.Errorf("open embedded assets: %w", err)
 	}
 	h := &handler{
-		version: strings.TrimSpace(version),
-		webFS:   webFS,
-		assets:  assets,
-		index:   index,
-		secure:  secure,
-		logger:  logger,
+		version:     strings.TrimSpace(version),
+		webFS:       webFS,
+		assets:      assets,
+		index:       index,
+		secure:      secure,
+		logger:      logger,
+		svc:         svc,
+		entry:       entry,
+		entryPrefix: "/" + entry,
 	}
 	if h.version == "" {
 		h.version = "unknown"
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", h.health)
-	mux.HandleFunc("GET /{$}", h.home)
-	mux.HandleFunc("GET /favicon.svg", h.favicon)
-	mux.HandleFunc("GET /assets/{name}", h.asset)
-
-	var root http.Handler = mux
+	var root http.Handler = http.HandlerFunc(h.route)
 	root = h.recoverPanics(root)
 	root = h.logRequests(root)
 	root = h.securityHeaders(root)
 	return root, nil
+}
+
+func (h *handler) route(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	switch {
+	case path == "/healthz":
+		h.methodOnly(w, r, http.MethodGet, h.health)
+	case path == "/favicon.svg":
+		h.methodOnly(w, r, http.MethodGet, h.favicon)
+	case strings.HasPrefix(path, "/assets/"):
+		h.methodOnly(w, r, http.MethodGet, h.asset)
+	case strings.HasPrefix(path, h.entryPrefix+"/api/"):
+		rest := strings.TrimPrefix(path, h.entryPrefix+"/api/")
+		h.serveAPI(w, r, rest)
+	case path == h.entryPrefix+"/":
+		h.methodOnly(w, r, http.MethodGet, h.home)
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
+	}
+}
+
+func (h *handler) methodOnly(w http.ResponseWriter, r *http.Request, method string, next http.HandlerFunc) {
+	if r.Method != method {
+		w.Header().Set("Allow", method)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	next(w, r)
 }
 
 func (h *handler) health(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +137,7 @@ func (h *handler) favicon(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) asset(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
+	name := strings.TrimPrefix(r.URL.Path, "/assets/")
 	if !safeAssetName(name) {
 		http.NotFound(w, r)
 		return
@@ -138,6 +178,8 @@ func (h *handler) securityHeaders(next http.Handler) http.Handler {
 		headers.Set("Referrer-Policy", "no-referrer")
 		headers.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		headers.Set("Cross-Origin-Resource-Policy", "same-origin")
+		headers.Set("Cross-Origin-Opener-Policy", "same-origin")
+		headers.Set("X-Permitted-Cross-Domain-Policies", "none")
 		if h.secure {
 			headers.Set("Strict-Transport-Security", "max-age=31536000")
 		}
@@ -169,6 +211,36 @@ func (w *statusWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+// safeLogPath intentionally omits the configured entry segment, query strings,
+// request bodies, and unknown paths. Logs therefore never carry a login URL,
+// session token, TOTP secret, or user-supplied text.
+func (h *handler) safeLogPath(path string) string {
+	switch path {
+	case "/", "/healthz", "/favicon.svg":
+		return path
+	}
+	if strings.HasPrefix(path, "/assets/") {
+		return "/assets/{asset}"
+	}
+	if !strings.HasPrefix(path, h.entryPrefix+"/") {
+		return "/{unmatched}"
+	}
+	rest := strings.TrimPrefix(path, h.entryPrefix)
+	if rest == "/" {
+		return "/{entry}/"
+	}
+	switch rest {
+	case "/api/auth/context", "/api/auth/login", "/api/auth/totp", "/api/auth/logout", "/api/session",
+		"/api/security/password", "/api/security/totp/setup", "/api/security/totp/confirm",
+		"/api/security/totp/disable", "/api/security/recovery-codes/regenerate":
+		return "/{entry}" + rest
+	}
+	if strings.HasPrefix(rest, "/api/") {
+		return "/{entry}/api/{other}"
+	}
+	return "/{entry}/{other}"
+}
+
 func (h *handler) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -180,7 +252,7 @@ func (h *handler) logRequests(next http.Handler) http.Handler {
 		}
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", h.safeLogPath(r.URL.Path),
 			"status", status,
 			"duration_ms", time.Since(started).Milliseconds(),
 		}
@@ -202,9 +274,9 @@ func (h *handler) recoverPanics(next http.Handler) http.Handler {
 			if recovered == http.ErrAbortHandler {
 				panic(recovered)
 			}
-			// Do not log the panic value or request headers: either can contain
-			// sensitive values. The path is enough to locate the failure.
-			h.logger.Error("recovered request panic", "method", r.Method, "path", r.URL.Path)
+			// Do not log the panic value or request headers/body: either can
+			// contain sensitive values. The safe route label locates failures.
+			h.logger.Error("recovered request panic", "method", r.Method, "path", h.safeLogPath(r.URL.Path))
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusInternalServerError)
