@@ -19,6 +19,8 @@ if str(ROOT) not in sys.path:
 from scripts.render_install_bootstrap import asset_values, render_bootstrap
 
 VERSION = "0.3.0-m3.7"
+XRAY_VERSION = "v26.11.9"
+CADDY_VERSION = "v2.11.9"
 STAMP = "2026-12-17T05:00:00Z"
 TEMPLATE = (ROOT / "scripts" / "install_bootstrap.sh.in").read_text(encoding="utf-8")
 PRIMARY = "https://primary.test/"
@@ -80,7 +82,13 @@ class BootstrapTests(unittest.TestCase):
             (case / "assets" / f"vpshub-{VERSION}-linux-{arch}").write_bytes(
                 f"verified panel payload {arch}\n".encode()
             )
-        values = asset_values(case / "assets", VERSION)
+            (case / "assets" / f"xray-{XRAY_VERSION}-linux-{arch}.zip").write_bytes(
+                f"verified xray archive payload {arch}\n".encode()
+            )
+            (case / "assets" / f"caddy-{CADDY_VERSION}-linux-{arch}.tar.gz").write_bytes(
+                f"verified caddy archive payload {arch}\n".encode()
+            )
+        values = asset_values(case / "assets", VERSION, XRAY_VERSION, CADDY_VERSION)
         bootstrap = render_bootstrap(
             TEMPLATE, self.public_pem, VERSION, values, primary_base=PRIMARY, fallback_base=FALLBACK
         )
@@ -171,6 +179,32 @@ class BootstrapTests(unittest.TestCase):
                         "arm64": asset("INSTALLER_ARM64_FILE", "INSTALLER_ARM64_SHA256", "INSTALLER_ARM64_SIZE"),
                     },
                 },
+                {
+                    "slug": "xray",
+                    "display_name": "Xray-core",
+                    "repo": "XTLS/Xray-core",
+                    "version": XRAY_VERSION,
+                    "policy": "latest",
+                    "upgrade": True,
+                    "synced_at": STAMP,
+                    "assets": {
+                        "amd64": asset("XRAY_AMD64_FILE", "XRAY_AMD64_SHA256", "XRAY_AMD64_SIZE"),
+                        "arm64": asset("XRAY_ARM64_FILE", "XRAY_ARM64_SHA256", "XRAY_ARM64_SIZE"),
+                    },
+                },
+                {
+                    "slug": "caddy",
+                    "display_name": "Caddy Web Server",
+                    "repo": "caddyserver/caddy",
+                    "version": CADDY_VERSION,
+                    "policy": "latest",
+                    "upgrade": False,
+                    "synced_at": STAMP,
+                    "assets": {
+                        "amd64": asset("CADDY_AMD64_FILE", "CADDY_AMD64_SHA256", "CADDY_AMD64_SIZE"),
+                        "arm64": asset("CADDY_ARM64_FILE", "CADDY_ARM64_SHA256", "CADDY_ARM64_SIZE"),
+                    },
+                },
             ],
         }
         return (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -198,10 +232,7 @@ class BootstrapTests(unittest.TestCase):
         original_manifest = manifest if manifest is not None else self.manifest_bytes(values)
         (release / "deps-manifest.json").write_bytes(original_manifest)
         (release / "deps-manifest.sig").write_bytes(signature if signature is not None else self.sign(original_manifest))
-        for filename in (
-            values["PANEL_AMD64_FILE"], values["PANEL_ARM64_FILE"],
-            values["INSTALLER_AMD64_FILE"], values["INSTALLER_ARM64_FILE"],
-        ):
+        for filename in (value for key, value in values.items() if key.endswith("_FILE")):
             if filename == omit_asset:
                 continue
             shutil.copy2(case / "assets" / filename, release / filename)
@@ -263,41 +294,43 @@ class BootstrapTests(unittest.TestCase):
             PRIMARY + "deps-manifest.sig",
             PRIMARY + values["INSTALLER_AMD64_FILE"],
             PRIMARY + values["PANEL_AMD64_FILE"],
+            PRIMARY + values["XRAY_AMD64_FILE"],
+            PRIMARY + values["CADDY_AMD64_FILE"],
         ])
         self.assertFalse(any("fallback.test" in url for url in log))
         installer_log = self.installer_log(case)
         self.assertIn("install --binary ", installer_log)
         self.assertIn("--binary-sha256 " + values["PANEL_AMD64_SHA256"], installer_log)
         self.assertIn("--version " + VERSION, installer_log)
+        self.assertIn("--xray-archive ", installer_log)
+        self.assertIn("--xray-filename " + values["XRAY_AMD64_FILE"], installer_log)
+        self.assertIn("--xray-sha256 " + values["XRAY_AMD64_SHA256"], installer_log)
+        self.assertIn("--xray-size " + values["XRAY_AMD64_SIZE"], installer_log)
+        self.assertIn("--caddy-archive ", installer_log)
+        self.assertIn("--caddy-filename " + values["CADDY_AMD64_FILE"], installer_log)
+        self.assertIn("--caddy-sha256 " + values["CADDY_AMD64_SHA256"], installer_log)
+        self.assertIn("--caddy-size " + values["CADDY_AMD64_SIZE"], installer_log)
         self.assertIn("公钥验签、清单声明、文件大小与 SHA-256 全部通过", result.stderr)
         self.assertEqual(list((case / "tmp").iterdir()), [], "bootstrap must remove its temporary downloads")
 
-    def test_m4_four_package_manifest_still_runs_m3_bootstrap_as_before(self) -> None:
+    def test_four_package_manifest_and_extra_signed_package_are_supported(self) -> None:
         case, bootstrap, values = self.make_case()
         manifest = json.loads(self.manifest_bytes(values))
-        for slug, display_name, repo, version, upgrade, extension in (
-            ("xray", "Xray-core", "XTLS/Xray-core", "v26.11.9", True, ".zip"),
-            ("caddy", "Caddy Web Server", "caddyserver/caddy", "v2.11.9", False, ".tar.gz"),
-        ):
-            manifest["packages"].append(
-                {
-                    "slug": slug,
-                    "display_name": display_name,
-                    "repo": repo,
-                    "version": version,
-                    "policy": "latest",
-                    "upgrade": upgrade,
-                    "synced_at": STAMP,
-                    "assets": {
-                        arch: {
-                            "filename": f"{slug}-{version}-linux-{arch}{extension}",
-                            "sha256": "1" * 64,
-                            "size": 123,
-                        }
-                        for arch in ("amd64", "arm64")
-                    },
-                }
-            )
+        self.assertEqual([p["slug"] for p in manifest["packages"]], ["vpshub", "vpshub-installer", "xray", "caddy"])
+        manifest["packages"].append(
+            {
+                "slug": "future-component",
+                "display_name": "Future component",
+                "repo": "example/future-component",
+                "version": "v1.0.0",
+                "policy": "latest",
+                "upgrade": False,
+                "synced_at": STAMP,
+                "assets": {
+                    "amd64": {"filename": "future-amd64.tar.gz", "sha256": "1" * 64, "size": 123},
+                },
+            }
+        )
         raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         self.populate_release(case, values, "primary", manifest=raw)
         result = self.run_bootstrap(case, bootstrap)
@@ -309,6 +342,8 @@ class BootstrapTests(unittest.TestCase):
                 PRIMARY + "deps-manifest.sig",
                 PRIMARY + values["INSTALLER_AMD64_FILE"],
                 PRIMARY + values["PANEL_AMD64_FILE"],
+                PRIMARY + values["XRAY_AMD64_FILE"],
+                PRIMARY + values["CADDY_AMD64_FILE"],
             ],
         )
         self.assertIn("--binary-sha256 " + values["PANEL_AMD64_SHA256"], self.installer_log(case))
@@ -344,6 +379,8 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(log[3:], [
                     FALLBACK + values["INSTALLER_AMD64_FILE"],
                     FALLBACK + values["PANEL_AMD64_FILE"],
+                    FALLBACK + values["XRAY_AMD64_FILE"],
+                    FALLBACK + values["CADDY_AMD64_FILE"],
                 ])
                 self.assertIn("你已同意尝试 GitHub 兜底源", result.stderr)
                 self.assertIn("仍会先验签并核对大小与 SHA-256", result.stderr)
@@ -410,6 +447,40 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(self.curl_log(case), [PRIMARY + "deps-manifest.json", PRIMARY + "deps-manifest.sig"])
         self.assertEqual(self.installer_log(case), "")
 
+    def test_runtime_archives_are_bound_to_the_signed_manifest_without_fallback(self) -> None:
+        for slug, file_key in (("xray", "XRAY_AMD64_FILE"), ("caddy", "CADDY_AMD64_FILE")):
+            with self.subTest(kind=slug + "-asset-tamper"):
+                case, bootstrap, values = self.make_case()
+                self.populate_both(case, values)
+                target = case / "primary" / values[file_key]
+                changed = bytearray(target.read_bytes())
+                changed[0] ^= 0x01
+                target.write_bytes(bytes(changed))
+                result = self.run_bootstrap(case, bootstrap, input_text="y\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("安全校验失败", result.stderr)
+                self.assertIn(slug.capitalize() + " 归档", result.stderr)
+                self.assertNotIn("是否明确同意尝试 GitHub 兜底源", result.stderr)
+                self.assertFalse(any("fallback.test" in url for url in self.curl_log(case)))
+                self.assertEqual(self.installer_log(case), "")
+                self.assertEqual(list((case / "tmp").iterdir()), [])
+
+        for slug in ("xray", "caddy"):
+            with self.subTest(kind=slug + "-signed-declaration-mismatch"):
+                case, bootstrap, values = self.make_case()
+                manifest = json.loads(self.manifest_bytes(values))
+                package = next(item for item in manifest["packages"] if item["slug"] == slug)
+                package["assets"]["amd64"]["sha256"] = "0" * 64
+                raw = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+                self.populate_both(case, values)
+                self.populate_release(case, values, "primary", manifest=raw)
+                result = self.run_bootstrap(case, bootstrap, input_text="y\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("已验签清单未声明预期", result.stderr)
+                self.assertNotIn("是否明确同意尝试 GitHub 兜底源", result.stderr)
+                self.assertEqual(self.curl_log(case), [PRIMARY + "deps-manifest.json", PRIMARY + "deps-manifest.sig"])
+                self.assertEqual(self.installer_log(case), "")
+
     def test_fallback_after_consent_is_still_verified(self) -> None:
         scenarios = ("bad-asset", "bad-signature", "missing-panel")
         for scenario in scenarios:
@@ -472,7 +543,7 @@ class BootstrapTests(unittest.TestCase):
         missing = case / "assets" / values["PANEL_AMD64_FILE"]
         missing.unlink()
         with self.assertRaisesRegex(ValueError, "missing"):
-            asset_values(case / "assets", VERSION)
+            asset_values(case / "assets", VERSION, XRAY_VERSION, CADDY_VERSION)
 
     def test_readme_loader_consents_before_initial_bootstrap_fallback(self) -> None:
         case, _unused_bootstrap, _values = self.make_case()

@@ -113,8 +113,11 @@ jobs:
           for arch in amd64 arm64; do
             printf '#!/bin/sh\nexit 0\n' > "${tmp}/vpshub-${version}-linux-${arch}"
             cp "${tmp}/vpshub-${version}-linux-${arch}" "${tmp}/vpshub-installer-${version}-linux-${arch}"
+            printf 'fake-xray-archive-%s\n' "${arch}" > "${tmp}/xray-v26.11.9-linux-${arch}.zip"
+            printf 'fake-caddy-archive-%s\n' "${arch}" > "${tmp}/caddy-v2.11.9-linux-${arch}.tar.gz"
           done
           python3 scripts/render_install_bootstrap.py --dist "${tmp}" --version "${version}" \
+            --xray-version v26.11.9 --caddy-version v2.11.9 \
             --template scripts/install_bootstrap.sh.in \
             --public-key keys/registry_ed25519_public.pem --out "${tmp}/install.sh"
           bash -n "${tmp}/install.sh"
@@ -258,6 +261,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Set up Node.js for public manifest verification
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Download built frontend
         uses: actions/download-artifact@v4

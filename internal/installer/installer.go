@@ -78,6 +78,8 @@ type installState struct {
 	unitInstalled   bool
 	unitEnabled     bool
 	serviceStarted  bool
+	xray            runtimeState
+	caddy           runtimeState
 }
 
 type installResult struct {
@@ -86,6 +88,8 @@ type installResult struct {
 	fallbackHost   string
 	firewallHints  []string
 	certificatePEM []byte
+	xrayVersion    string
+	caddyVersion   string
 }
 
 // New returns an installer with real Linux operations by default.
@@ -169,6 +173,7 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 			}
 		}
 	}()
+	var staged *stagedRuntime
 
 	uid, gid, err := i.createServiceUser(ctx, state)
 	if err != nil {
@@ -177,6 +182,25 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 	if err := i.installBinary(ctx, expectedBinarySHA, state); err != nil {
 		return err
 	}
+	staged, err = i.stageRuntimeArchives(ctx)
+	if err != nil {
+		return err
+	}
+	// LIFO: this removes only our private staging tree before rollback tries
+	// to remove /opt/vpshub, while the committed success path has already
+	// removed it explicitly below.
+	defer func() {
+		if staged == nil {
+			return
+		}
+		if cleanupErr := os.RemoveAll(staged.root); cleanupErr != nil {
+			if err != nil {
+				err = fmt.Errorf("%v；清理 Xray/Caddy 私有暂存目录也有问题：%v", err, cleanupErr)
+			} else {
+				err = fmt.Errorf("清理 Xray/Caddy 私有暂存目录失败：%v", cleanupErr)
+			}
+		}
+	}()
 	sanIPs := mergeIPs(publicIP, localIPs)
 	certPEM, err := i.installCertificate(ctx, gid, sanIPs, state)
 	if err != nil {
@@ -188,8 +212,34 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 	if err := i.installUnit(ctx, cfg.port, state); err != nil {
 		return err
 	}
+	xrayGID, err := i.createRuntimeUser(ctx, xrayServiceName, &state.xray.userCreated)
+	if err != nil {
+		return err
+	}
+	if err := i.installRuntimePackage(ctx, archiveXray, staged.xray, xrayGID, &state.xray); err != nil {
+		return err
+	}
+	caddyGID, err := i.createRuntimeUser(ctx, caddyServiceName, &state.caddy.userCreated)
+	if err != nil {
+		return err
+	}
+	if err := i.installRuntimePackage(ctx, archiveCaddy, staged.caddy, caddyGID, &state.caddy); err != nil {
+		return err
+	}
 	if err := i.startAndWaitHealthy(ctx, cfg.port, certPEM, state); err != nil {
 		return err
+	}
+	if err := i.startAndVerifyRuntime(ctx, archiveXray, &state.xray); err != nil {
+		return err
+	}
+	if err := i.startAndVerifyRuntime(ctx, archiveCaddy, &state.caddy); err != nil {
+		return err
+	}
+	if result, activeErr := i.runner.Run(ctx, "", "systemctl", "is-active", "--quiet", unitName); activeErr != nil {
+		return fmt.Errorf("底座启动后复核面板服务失败：%s", commandDetail(result, activeErr))
+	}
+	if err := os.RemoveAll(staged.root); err != nil {
+		return fmt.Errorf("清理 Xray/Caddy 私有暂存目录失败：%v", err)
 	}
 	committed = true
 	i.printLoginCard(&installResult{
@@ -198,6 +248,8 @@ func (i *Installer) Install(ctx context.Context) (err error) {
 		fallbackHost:   fallbackHost,
 		firewallHints:  hints,
 		certificatePEM: certPEM,
+		xrayVersion:    i.opts.XrayVersion,
+		caddyVersion:   i.opts.CaddyVersion,
 	})
 	return nil
 }
@@ -231,7 +283,21 @@ func (i *Installer) preflight(ctx context.Context) error {
 	if err := checkDistro(id, version); err != nil {
 		return err
 	}
-	return i.checkExisting()
+	if err := i.checkExisting(); err != nil {
+		return err
+	}
+	for _, reserved := range []struct {
+		port int
+		role string
+	}{
+		{443, "Xray 需要独占 TCP 443"},
+		{8443, "Caddy 需要独占本机回环 8443"},
+	} {
+		if err := i.ops.PortAvailable(reserved.port); err != nil {
+			return fmt.Errorf("端口 %d 已被其他程序占用或当前无法绑定（%s）；请先停止冲突服务后重试，安装器未改动系统", reserved.port, reserved.role)
+		}
+	}
+	return nil
 }
 
 func parseOSRelease(text string) (string, string, error) {
@@ -312,22 +378,24 @@ func checkDistro(id string, version string) error {
 }
 
 func (i *Installer) checkExisting() error {
-	for _, abs := range []string{programDir, dataDir, etcDir, unitPath} {
+	for _, abs := range []string{programDir, dataDir, etcDir, unitPath, xrayUnitPath, caddyUnitPath} {
 		if _, err := os.Lstat(i.hostPath(abs)); err == nil {
 			return fmt.Errorf("检测到已有 VPS Hub 安装或遗留路径 %s。为保护原数据，安装器拒绝覆盖并未作任何改动；升级、覆盖重装和卸载向导属于后续版本", abs)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("无法检查 %s：%v；为安全起见已中止", abs, err)
 		}
 	}
-	if _, _, exists, err := i.ops.LookupUser(serviceUser); err != nil {
-		return fmt.Errorf("无法检查系统用户 %s：%v", serviceUser, err)
-	} else if exists {
-		return fmt.Errorf("检测到已有系统用户 %s。为保护原安装，安装器拒绝覆盖；升级与重装向导属于后续版本", serviceUser)
-	}
-	if _, exists, err := i.ops.LookupGroup(serviceUser); err != nil {
-		return fmt.Errorf("无法检查系统用户组 %s：%v", serviceUser, err)
-	} else if exists {
-		return fmt.Errorf("检测到已有系统用户组 %s。为避免改动原安装，安装器拒绝覆盖", serviceUser)
+	for _, name := range []string{serviceUser, xrayServiceName, caddyServiceName} {
+		if _, _, exists, err := i.ops.LookupUser(name); err != nil {
+			return fmt.Errorf("无法检查系统用户 %s：%v", name, err)
+		} else if exists {
+			return fmt.Errorf("检测到已有系统用户 %s。为保护原安装，安装器拒绝覆盖；升级与重装向导属于后续版本", name)
+		}
+		if _, exists, err := i.ops.LookupGroup(name); err != nil {
+			return fmt.Errorf("无法检查系统用户组 %s：%v", name, err)
+		} else if exists {
+			return fmt.Errorf("检测到已有系统用户组 %s。为避免改动原安装，安装器拒绝覆盖", name)
+		}
 	}
 	return nil
 }
@@ -493,8 +561,8 @@ func clearBytes(data []byte) {
 
 func (i *Installer) collectConfig(ctx context.Context) (userConfig, error) {
 	var cfg userConfig
-	fmt.Fprintln(i.opts.Out, "\nVPS Hub 面板安装（M3 全新安装 v1：只安装面板本体与自签 HTTPS 服务）")
-	fmt.Fprintln(i.opts.Out, "全程中文提示；方括号内为直接回车的默认值。所有选择写入本机私有配置，不会写入 shell 历史。")
+	fmt.Fprintln(i.opts.Out, "\nVPS Hub 安装（M5 全新安装 v2：安装面板、Xray 与 Caddy，不配置代理节点）")
+	fmt.Fprintln(i.opts.Out, "全程中文提示；方括号内为直接回车的默认值。面板选择写入本机私有配置，不会写入 shell 历史。")
 
 	defaultPort, err := i.randomFreePort()
 	if err != nil {
@@ -699,10 +767,11 @@ func firstIPv4(ips []string) string {
 func (i *Installer) printFirewallNotice(port int, hints []string) {
 	fmt.Fprintln(i.opts.Out, "\n防火墙与公网访问提示（安装器不会修改任何本机或云端防火墙规则）：")
 	if len(hints) > 0 {
-		fmt.Fprintf(i.opts.Out, "  检测到可能启用了本机防火墙：%s；它可能拦截面板端口。\n", strings.Join(hints, "、"))
+		fmt.Fprintf(i.opts.Out, "  检测到可能启用了本机防火墙：%s；它可能拦截面板端口或 Xray 的 TCP 443。\n", strings.Join(hints, "、"))
 	}
-	fmt.Fprintf(i.opts.Out, "  请在云厂商安全组/防火墙中入站放行 TCP %d；若启用了本机防火墙，也请自行放行该端口。\n", port)
-	fmt.Fprintln(i.opts.Out, "  安装完成后只验证本机 127.0.0.1 的 HTTPS；公网是否可达尚未验证，也不抢占 80/443/8443。")
+	fmt.Fprintf(i.opts.Out, "  请在云厂商安全组/防火墙中入站放行 TCP %d（面板）和 TCP 443（Xray）；若启用了本机防火墙，也请自行放行这两个端口。\n", port)
+	fmt.Fprintln(i.opts.Out, "  Caddy 只监听本机回环 127.0.0.1:8443，无需对外放行；安装器不监听 TCP 80，也不修改任何防火墙规则。")
+	fmt.Fprintln(i.opts.Out, "  安装完成后只验证本机回环 HTTPS 与各服务实际端口；公网是否可达尚未验证。")
 }
 
 func (i *Installer) createServiceUser(ctx context.Context, state *installState) (int, int, error) {
@@ -1043,41 +1112,7 @@ func validatePrivateModes(dataRoot string) error {
 }
 
 func (i *Installer) installUnit(ctx context.Context, port int, state *installState) error {
-	dir := i.hostPath(unitDir)
-	temp, err := os.CreateTemp(dir, ".vpshub.service-*")
-	if err != nil {
-		return fmt.Errorf("创建 systemd 单元临时文件失败：%v", err)
-	}
-	tempName := temp.Name()
-	defer os.Remove(tempName)
-	content := unitContent(port)
-	if _, err := io.WriteString(temp, content); err != nil {
-		_ = temp.Close()
-		return errors.New("写入 systemd 单元失败")
-	}
-	if err := temp.Sync(); err != nil {
-		_ = temp.Close()
-		return errors.New("同步 systemd 单元失败")
-	}
-	if err := temp.Close(); err != nil {
-		return errors.New("关闭 systemd 单元临时文件失败")
-	}
-	if err := os.Chmod(tempName, 0o644); err != nil {
-		return errors.New("设置 systemd 单元权限失败")
-	}
-	// Hard-link publication refuses to replace a unit that appeared concurrently.
-	if err := os.Link(tempName, i.hostPath(unitPath)); err != nil {
-		return fmt.Errorf("发布 systemd 单元失败（不会覆盖已有文件）：%v", err)
-	}
-	state.unitInstalled = true
-	if result, err := i.runner.Run(ctx, "", "systemctl", "daemon-reload"); err != nil {
-		return fmt.Errorf("systemd 重新加载失败：%s", commandDetail(result, err))
-	}
-	if result, err := i.runner.Run(ctx, "", "systemctl", "enable", unitName); err != nil {
-		return fmt.Errorf("设置 VPS Hub 开机自启失败：%s", commandDetail(result, err))
-	}
-	state.unitEnabled = true
-	return nil
+	return i.installManagedUnit(ctx, unitName, unitPath, unitContent(port), &state.unitInstalled, &state.unitEnabled)
 }
 
 func (i *Installer) startAndWaitHealthy(ctx context.Context, port int, certPEM []byte, state *installState) error {
@@ -1097,11 +1132,17 @@ func (i *Installer) startAndWaitHealthy(ctx context.Context, port int, certPEM [
 		}
 		healthErr := i.ops.CheckHealth(ctx, port, certPEM)
 		if healthErr == nil {
-			result, activeErr := i.runner.Run(ctx, "", "systemctl", "is-active", "--quiet", unitName)
-			if activeErr == nil {
+			if result, activeErr := i.runner.Run(ctx, "", "systemctl", "is-active", "--quiet", unitName); activeErr != nil {
+				lastErr = fmt.Errorf("systemd 报告服务未处于 active 状态：%s", strings.TrimSpace(result.Stderr))
+			} else if result, enabledErr := i.runner.Run(ctx, "", "systemctl", "is-enabled", "--quiet", unitName); enabledErr != nil {
+				lastErr = fmt.Errorf("systemd 报告服务未处于 enabled 状态：%s", strings.TrimSpace(result.Stderr))
+			} else if listeners, listenerErr := i.ops.ServiceListeners(ctx, unitName); listenerErr != nil {
+				lastErr = listenerErr
+			} else if listenerErr := verifyPanelListeners(listeners, port); listenerErr != nil {
+				lastErr = listenerErr
+			} else {
 				return nil
 			}
-			lastErr = fmt.Errorf("systemd 报告服务未处于 active 状态：%s", strings.TrimSpace(result.Stderr))
 		} else {
 			lastErr = healthErr
 		}
@@ -1116,7 +1157,7 @@ func (i *Installer) startAndWaitHealthy(ctx context.Context, port int, certPEM [
 	if lastErr == nil {
 		lastErr = errors.New("服务未就绪")
 	}
-	return fmt.Errorf("服务未能在 30 秒内通过使用新证书校验的本机 HTTPS /healthz 健康检查，已停止安装并回滚（%v）", lastErr)
+	return fmt.Errorf("服务未能在 30 秒内通过使用新证书校验的本机 HTTPS /healthz 健康检查并确认 active/enabled 与实际监听，已停止安装并回滚（%v）", lastErr)
 }
 
 func (i *Installer) rollback(state *installState) error {
@@ -1128,17 +1169,41 @@ func (i *Installer) rollback(state *installState) error {
 			problems = append(problems, fmt.Sprintf("%s：%v", what, err))
 		}
 	}
-	if state.unitInstalled || state.unitEnabled || state.serviceStarted {
-		if result, err := i.runner.Run(ctx, "", "systemctl", "disable", "--now", unitName); err != nil {
-			add("停止并禁用服务", fmt.Errorf("%s", commandDetail(result, err)))
+	services := []struct {
+		name      string
+		unitPath  string
+		installed bool
+		enabled   bool
+		started   bool
+	}{
+		{caddyUnitName, caddyUnitPath, state.caddy.unitInstalled, state.caddy.unitEnabled, state.caddy.serviceStarted},
+		{xrayUnitName, xrayUnitPath, state.xray.unitInstalled, state.xray.unitEnabled, state.xray.serviceStarted},
+		{unitName, unitPath, state.unitInstalled, state.unitEnabled, state.serviceStarted},
+	}
+	for _, service := range services {
+		if service.installed || service.enabled || service.started {
+			if result, err := i.runner.Run(ctx, "", "systemctl", "disable", "--now", service.name); err != nil {
+				add("停止并禁用服务 "+service.name, fmt.Errorf("%s", commandDetail(result, err)))
+			}
 		}
 	}
-	if state.unitInstalled {
-		add("删除刚创建的 systemd 单元", os.Remove(i.hostPath(unitPath)))
+	unitRemoved := false
+	for _, service := range services {
+		if service.installed {
+			if err := os.Remove(i.hostPath(service.unitPath)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				add("删除刚创建的 systemd 单元 "+service.name, err)
+			} else if err == nil {
+				unitRemoved = true
+			}
+		}
+	}
+	if unitRemoved {
 		if result, err := i.runner.Run(ctx, "", "systemctl", "daemon-reload"); err != nil {
 			add("重新加载 systemd", fmt.Errorf("%s", commandDetail(result, err)))
 		}
 	}
+	i.rollbackRuntimeFiles(archiveCaddy, &state.caddy, add)
+	i.rollbackRuntimeFiles(archiveXray, &state.xray, add)
 	if state.dataDirCreated {
 		add("删除本次新建的数据目录", os.RemoveAll(i.hostPath(dataDir)))
 	}
@@ -1154,22 +1219,45 @@ func (i *Installer) rollback(state *installState) error {
 	if state.optDirCreated {
 		add("删除本次新建的程序目录", os.Remove(i.hostPath(programDir)))
 	}
-	if state.userCreated {
-		if result, err := i.runner.Run(ctx, "", "userdel", serviceUser); err != nil {
-			add("删除本次创建的专用用户", fmt.Errorf("%s", commandDetail(result, err)))
-		}
-		if _, exists, err := i.ops.LookupGroup(serviceUser); err != nil {
-			add("检查专用用户组", err)
-		} else if exists {
-			if result, err := i.runner.Run(ctx, "", "groupdel", serviceUser); err != nil {
-				add("删除本次创建的专用用户组", fmt.Errorf("%s", commandDetail(result, err)))
-			}
-		}
-	}
+	i.rollbackAccount(ctx, serviceUser, state.userCreated, add)
+	i.rollbackAccount(ctx, xrayServiceName, state.xray.userCreated, add)
+	i.rollbackAccount(ctx, caddyServiceName, state.caddy.userCreated, add)
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "；"))
 	}
 	return nil
+}
+
+func (i *Installer) rollbackRuntimeFiles(kind archiveKind, state *runtimeState, add func(string, error)) {
+	layout := runtimeLayoutFor(kind)
+	if state.configInstalled {
+		add("删除本次新建的 "+layout.configPath, os.Remove(i.hostPath(layout.configPath)))
+	}
+	if state.configDirCreated {
+		add("删除本次新建的配置目录 "+layout.configDir, os.Remove(i.hostPath(layout.configDir)))
+	}
+	for index := len(state.installedFiles) - 1; index >= 0; index-- {
+		add("删除本次安装的 "+state.installedFiles[index], os.Remove(state.installedFiles[index]))
+	}
+	if state.packageDirCreated {
+		add("删除本次新建的程序目录 "+layout.packageDir, os.Remove(i.hostPath(layout.packageDir)))
+	}
+}
+
+func (i *Installer) rollbackAccount(ctx context.Context, name string, created bool, add func(string, error)) {
+	if !created {
+		return
+	}
+	if result, err := i.runner.Run(ctx, "", "userdel", name); err != nil {
+		add("删除本次创建的专用用户 "+name, fmt.Errorf("%s", commandDetail(result, err)))
+	}
+	if _, exists, err := i.ops.LookupGroup(name); err != nil {
+		add("检查专用用户组 "+name, err)
+	} else if exists {
+		if result, err := i.runner.Run(ctx, "", "groupdel", name); err != nil {
+			add("删除本次创建的专用用户组 "+name, fmt.Errorf("%s", commandDetail(result, err)))
+		}
+	}
 }
 
 func commandDetail(result CommandResult, err error) string {
@@ -1219,6 +1307,11 @@ func (i *Installer) printLoginCard(result *installResult) {
 	fmt.Fprintf(out, "%s%s\n", i.color("1;36", passwordLabel), i.color("1;31", cfg.password))
 	fmt.Fprintln(out, i.color("1;31", "  请立即保存密码到密码管理器；关闭后不会再次显示，也不会写入日志、systemd 配置或磁盘明文。"))
 	fmt.Fprintln(out, thin)
+	fmt.Fprintln(out, "  已安装并运行（安装器不会输出任何节点凭证、分享链接或二维码）：")
+	fmt.Fprintf(out, "    Xray %s：监听 TCP 443，待配置；尚未配置任何代理节点，也不会把任何连接转发为代理流量。\n", result.xrayVersion)
+	fmt.Fprintf(out, "    Caddy %s：仅监听本机回环 127.0.0.1:8443，待配置；已关闭自动 HTTPS，未配置网站、反向代理或证书。\n", result.caddyVersion)
+	fmt.Fprintln(out, "  尚未配置任何代理节点；以后需由你在面板中主动配置，本安装器不生成节点参数。")
+	fmt.Fprintln(out, thin)
 	fmt.Fprintln(out, "  自签证书说明：浏览器首次打开会提示“连接不是私密连接/证书不受信任”。")
 	fmt.Fprintln(out, "  请先核对地址确实是你刚安装的服务器 IP 和端口，再点“高级”并选择“继续前往”（各浏览器措辞略有不同）。")
 	fmt.Fprintln(out, "  此证书由本机生成、仅本机信任；不要在公共电脑上忽略证书警告。证书有效期 365 天。")
@@ -1229,21 +1322,24 @@ func (i *Installer) printLoginCard(result *installResult) {
 	fmt.Fprintln(out, "  常用管理命令：")
 	fmt.Fprintln(out, "    sudo systemctl status vpshub.service")
 	fmt.Fprintln(out, "    sudo systemctl restart vpshub.service")
+	fmt.Fprintln(out, "    sudo systemctl status xray.service")
+	fmt.Fprintln(out, "    sudo systemctl status caddy.service")
 	fmt.Fprintln(out, "    sudo journalctl -u vpshub.service -n 50 --no-pager")
 	fmt.Fprintln(out, thin)
 	if len(result.firewallHints) > 0 {
 		fmt.Fprintf(out, "  检测到可能启用了本机防火墙：%s；安装器未修改任何防火墙规则。\n", strings.Join(result.firewallHints, "、"))
 	}
-	fmt.Fprintf(out, "  安装器未修改系统防火墙或云安全组。请在云厂商安全组/防火墙中入站放行 TCP %d；\n", cfg.port)
-	fmt.Fprintln(out, "  如启用了本机防火墙，也请自行放行。安装器只验证了本机 127.0.0.1 的 HTTPS 健康检查，")
+	fmt.Fprintf(out, "  安装器未修改系统防火墙或云安全组。请在云厂商安全组/防火墙中入站放行 TCP %d 和 TCP 443；\n", cfg.port)
+	fmt.Fprintln(out, "  如启用了本机防火墙，也请自行放行这两个端口。Caddy 的 127.0.0.1:8443 仅本机回环使用，无需对外放行。")
+	fmt.Fprintln(out, "  安装器不监听 TCP 80，只验证了本机 127.0.0.1 的 HTTPS 健康检查和各服务实际端口，")
 	fmt.Fprintln(out, "  公网是否可访问尚未验证。请在另一台电脑验证：")
 	fmt.Fprintf(out, "    curl -k https://<你的公网IP>:%d/healthz    （返回 status ok 才表示入口可达）\n", cfg.port)
 	fmt.Fprintln(out, i.color("1;33", rule))
-	fmt.Fprintln(out, "安装器已退出，不会常驻运行。M3 只安装面板本体；Xray/Caddy、防火墙管理、升级与卸载尚未实现。")
+	fmt.Fprintln(out, "安装器已退出，不会常驻运行。已安装面板、Xray（443 待配置）与 Caddy（本机 8443 待配置）；没有配置任何代理节点。")
 }
 
 func unitContent(port int) string {
-	return fmt.Sprintf(`# Generated by VPS Hub M3 first-install v1. Only this panel listens.
+	return fmt.Sprintf(`# Generated by VPS Hub M5 first-install v2. The panel listens on its selected high port; Xray and Caddy have separate units.
 [Unit]
 Description=VPS Hub 面板（自签 HTTPS）
 Documentation=https://github.com/meijia115/2027vpshub

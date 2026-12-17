@@ -20,6 +20,10 @@ SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
+UPSTREAM_TAG_RE = re.compile(
+    r"^v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+    r"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+)
 HTTPS_BASE_RE = re.compile(r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._/-]*)?/$")
 
 
@@ -40,11 +44,27 @@ def _digest(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
-def asset_values(dist: Path, version: str) -> dict[str, str]:
-    values: dict[str, str] = {"VERSION": version}
+def asset_values(dist: Path, version: str, xray_version: str, caddy_version: str) -> dict[str, str]:
+    values: dict[str, str] = {
+        "VERSION": version,
+        "XRAY_VERSION": xray_version,
+        "CADDY_VERSION": caddy_version,
+    }
+    for kind, tag in (("XRAY", xray_version), ("CADDY", caddy_version)):
+        if not UPSTREAM_TAG_RE.fullmatch(tag):
+            raise ValueError(f"{kind.lower()} version is not a safe semantic release tag: {tag!r}")
     for arch in ("amd64", "arm64"):
         for kind, prefix in (("PANEL", "vpshub"), ("INSTALLER", "vpshub-installer")):
             filename = f"{prefix}-{version}-linux-{arch}"
+            digest, size = _digest(dist / filename)
+            upper = f"{kind}_{arch.upper()}"
+            values[f"{upper}_FILE"] = filename
+            values[f"{upper}_SHA256"] = digest
+            values[f"{upper}_SIZE"] = str(size)
+        for kind, filename in (
+            ("XRAY", f"xray-{xray_version}-linux-{arch}.zip"),
+            ("CADDY", f"caddy-{caddy_version}-linux-{arch}.tar.gz"),
+        ):
             digest, size = _digest(dist / filename)
             upper = f"{kind}_{arch.upper()}"
             values[f"{upper}_FILE"] = filename
@@ -76,6 +96,8 @@ def render_bootstrap(
     values["FALLBACK_BASE_URL"] = fallback_base
     needed = {
         "VERSION",
+        "XRAY_VERSION",
+        "CADDY_VERSION",
         "PRIMARY_BASE_URL",
         "FALLBACK_BASE_URL",
         "PUBLIC_KEY_PEM",
@@ -91,16 +113,41 @@ def render_bootstrap(
         "INSTALLER_ARM64_FILE",
         "INSTALLER_ARM64_SHA256",
         "INSTALLER_ARM64_SIZE",
+        "XRAY_AMD64_FILE",
+        "XRAY_AMD64_SHA256",
+        "XRAY_AMD64_SIZE",
+        "XRAY_ARM64_FILE",
+        "XRAY_ARM64_SHA256",
+        "XRAY_ARM64_SIZE",
+        "CADDY_AMD64_FILE",
+        "CADDY_AMD64_SHA256",
+        "CADDY_AMD64_SIZE",
+        "CADDY_ARM64_FILE",
+        "CADDY_ARM64_SHA256",
+        "CADDY_ARM64_SIZE",
     }
     missing = needed - set(values)
     if missing:
         raise ValueError(f"missing bootstrap values: {sorted(missing)}")
-    for name in ("PANEL_AMD64_SHA256", "PANEL_ARM64_SHA256", "INSTALLER_AMD64_SHA256", "INSTALLER_ARM64_SHA256"):
+    for name in (
+        "PANEL_AMD64_SHA256", "PANEL_ARM64_SHA256",
+        "INSTALLER_AMD64_SHA256", "INSTALLER_ARM64_SHA256",
+        "XRAY_AMD64_SHA256", "XRAY_ARM64_SHA256",
+        "CADDY_AMD64_SHA256", "CADDY_ARM64_SHA256",
+    ):
         if not re.fullmatch(r"[0-9a-f]{64}", values[name]):
             raise ValueError(f"{name} is not a lowercase SHA-256")
-    for name in ("PANEL_AMD64_SIZE", "PANEL_ARM64_SIZE", "INSTALLER_AMD64_SIZE", "INSTALLER_ARM64_SIZE"):
+    for name in (
+        "PANEL_AMD64_SIZE", "PANEL_ARM64_SIZE",
+        "INSTALLER_AMD64_SIZE", "INSTALLER_ARM64_SIZE",
+        "XRAY_AMD64_SIZE", "XRAY_ARM64_SIZE",
+        "CADDY_AMD64_SIZE", "CADDY_ARM64_SIZE",
+    ):
         if not re.fullmatch(r"[1-9][0-9]*", values[name]):
             raise ValueError(f"{name} is not a positive integer")
+    for name in ("XRAY_VERSION", "CADDY_VERSION"):
+        if not UPSTREAM_TAG_RE.fullmatch(values[name]):
+            raise ValueError(f"{name} is not a safe upstream release tag")
     found = set(PLACEHOLDER_RE.findall(template))
     unknown = found - set(values)
     if unknown:
@@ -119,6 +166,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=Path("dist"), help="release assets directory")
     parser.add_argument("--version", required=True, help="release semantic version")
+    parser.add_argument("--xray-version", required=True, help="Xray release tag declared by the signed manifest")
+    parser.add_argument("--caddy-version", required=True, help="Caddy release tag declared by the signed manifest")
     parser.add_argument("--template", type=Path, required=True, help="bootstrap shell template")
     parser.add_argument("--public-key", type=Path, required=True, help="canonical Ed25519 public key PEM")
     parser.add_argument("--out", type=Path, default=Path("dist/install.sh"), help="rendered bootstrap path")
@@ -126,7 +175,7 @@ def main() -> int:
     parser.add_argument("--fallback-base", default=FALLBACK_BASE)
     args = parser.parse_args()
     try:
-        assets = asset_values(args.dist.resolve(), args.version)
+        assets = asset_values(args.dist.resolve(), args.version, args.xray_version, args.caddy_version)
         rendered = render_bootstrap(
             args.template.read_text(encoding="utf-8"),
             args.public_key.read_text(encoding="utf-8"),

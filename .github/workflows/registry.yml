@@ -196,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
+          version="0.5.0-m5.${GITHUB_RUN_NUMBER}"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           output="dist/vpshub-${version}-linux-${GOARCH}"
           mkdir -p dist
@@ -213,7 +213,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
+          version="0.5.0-m5.${GITHUB_RUN_NUMBER}"
           built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           output="dist/vpshub-installer-${version}-linux-${GOARCH}"
           mkdir -p dist
@@ -231,7 +231,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
+          version="0.5.0-m5.${GITHUB_RUN_NUMBER}"
           output="dist/vpshub-${version}-linux-amd64"
           "${output}" --version
           log_file="$(mktemp)"
@@ -342,24 +342,6 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Render signed install bootstrap with release hashes
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
-          python3 scripts/render_install_bootstrap.py --dist dist --version "${version}" \
-            --template scripts/install_bootstrap.sh.in \
-            --public-key keys/registry_ed25519_public.pem --out dist/install.sh
-          bash -n dist/install.sh
-
-      - name: Create vpshub release plan (panel, installer and bootstrap)
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="0.4.0-m4.${GITHUB_RUN_NUMBER}"
-          python3 scripts/plan_panel.py --dist dist --version "${version}" \
-            --snapshot-tag "${SNAPSHOT_TAG}" --out .work/plan.json
-
       - name: Collect official Xray-core and Caddy latest releases
         shell: bash
         env:
@@ -369,6 +351,32 @@ jobs:
           set -euo pipefail
           python3 scripts/collect_upstream.py --out dist \
             --plan .work/upstream-plan.json --report .work/upstream-report.json
+          python3 - <<'PY' >> "${GITHUB_ENV}"
+          import json
+          plan = json.load(open(".work/upstream-plan.json", encoding="utf-8"))
+          versions = {package["slug"]: package["version"] for package in plan["packages"]}
+          print(f"XRAY_VERSION={versions['xray']}")
+          print(f"CADDY_VERSION={versions['caddy']}")
+          PY
+
+      - name: Render signed install bootstrap with all four asset hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.5.0-m5.${GITHUB_RUN_NUMBER}"
+          python3 scripts/render_install_bootstrap.py --dist dist --version "${version}" \
+            --xray-version "${XRAY_VERSION}" --caddy-version "${CADDY_VERSION}" \
+            --template scripts/install_bootstrap.sh.in \
+            --public-key keys/registry_ed25519_public.pem --out dist/install.sh
+          bash -n dist/install.sh
+
+      - name: Create vpshub release plan (panel, installer and bootstrap)
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="0.5.0-m5.${GITHUB_RUN_NUMBER}"
+          python3 scripts/plan_panel.py --dist dist --version "${version}" \
+            --snapshot-tag "${SNAPSHOT_TAG}" --out .work/plan.json
 
       - name: Combine panel/installer and upstream plans for one signed manifest
         shell: bash

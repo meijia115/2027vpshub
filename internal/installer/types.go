@@ -20,6 +20,14 @@ type Runner interface {
 	LookPath(name string) (string, error)
 }
 
+// SocketListener is one socket actually held by a service's MainPID. Network is
+// "tcp" or "udp"; Address is canonicalized with net.IP.String().
+type SocketListener struct {
+	Network string
+	Address string
+	Port    int
+}
+
 // Ops isolates Linux host facts that cannot safely be exercised by unit tests.
 type Ops interface {
 	GOOS() string
@@ -31,6 +39,7 @@ type Ops interface {
 	LookupGroup(name string) (gid int, exists bool, err error)
 	Chown(path string, uid int, gid int) error
 	CheckHealth(ctx context.Context, port int, certPEM []byte) error
+	ServiceListeners(ctx context.Context, unit string) ([]SocketListener, error)
 	ProbePublicIP(ctx context.Context) (string, error)
 	LocalIPs() []string
 	FirewallHints(ctx context.Context) []string
@@ -52,4 +61,18 @@ type Options struct {
 	AllowNonTTYSecret bool
 	Ops               Ops
 	Runner            Runner
+
+	// M5 upstream inputs. Every value comes from the same signed manifest the
+	// bootstrap verified; the installer independently checks names, sizes,
+	// SHA-256 digests and the extracted binaries' reported versions.
+	XrayArchivePath  string
+	XrayFilename     string
+	XraySHA256       string
+	XraySize         int64
+	XrayVersion      string
+	CaddyArchivePath string
+	CaddyFilename    string
+	CaddySHA256      string
+	CaddySize        int64
+	CaddyVersion     string
 }

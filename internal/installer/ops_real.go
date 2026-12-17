@@ -6,6 +6,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -170,6 +171,147 @@ func (o *realOps) CheckHealth(ctx context.Context, port int, certPEM []byte) err
 		return fmt.Errorf("健康检查响应未确认 VPS Hub 就绪")
 	}
 	return nil
+}
+
+// ServiceListeners proves which sockets the unit's real MainPID holds by
+// joining /proc/<pid>/fd socket inodes with the kernel TCP/UDP tables. Parsing
+// systemctl or ss text would be weaker: it can name another process or miss a
+// wildcard binding. Tests cover the parser directly and fake only this Ops edge.
+func (o *realOps) ServiceListeners(ctx context.Context, unit string) ([]SocketListener, error) {
+	result, err := o.runner.Run(ctx, "", "systemctl", "show", "--property=MainPID", "--value", unit)
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s 的 MainPID 失败：%s", unit, commandDetail(result, err))
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(result.Stdout))
+	if err != nil || pid <= 0 {
+		return nil, fmt.Errorf("%s 没有正在运行的主进程", unit)
+	}
+	fdDir := fmt.Sprintf("/proc/%d/fd", pid)
+	fds, err := os.ReadDir(fdDir)
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s 的套接字失败：%v", unit, err)
+	}
+	inodes := make(map[string]struct{})
+	for _, entry := range fds {
+		link, err := os.Readlink(fdDir + "/" + entry.Name())
+		if err != nil || !strings.HasPrefix(link, "socket:[") || !strings.HasSuffix(link, "]") {
+			continue
+		}
+		inodes[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")] = struct{}{}
+	}
+	if len(inodes) == 0 {
+		return nil, fmt.Errorf("%s 的主进程没有持有套接字", unit)
+	}
+	var listeners []SocketListener
+	for _, table := range []struct {
+		path    string
+		network string
+		tcp     bool
+	}{
+		{"/proc/net/tcp", "tcp", true},
+		{"/proc/net/tcp6", "tcp", true},
+		{"/proc/net/udp", "udp", false},
+		{"/proc/net/udp6", "udp", false},
+	} {
+		raw, err := os.ReadFile(table.path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("读取内核套接字表 %s 失败：%v", table.path, err)
+		}
+		found, err := parseProcNetListeners(string(raw), inodes, table.network, table.tcp)
+		if err != nil {
+			return nil, fmt.Errorf("解析 %s 失败：%v", table.path, err)
+		}
+		listeners = append(listeners, found...)
+	}
+	sort.Slice(listeners, func(a, b int) bool {
+		if listeners[a].Network != listeners[b].Network {
+			return listeners[a].Network < listeners[b].Network
+		}
+		if listeners[a].Port != listeners[b].Port {
+			return listeners[a].Port < listeners[b].Port
+		}
+		return listeners[a].Address < listeners[b].Address
+	})
+	return listeners, nil
+}
+
+// parseProcNetListeners returns only bound LISTEN sockets (or bound UDP
+// endpoints) whose inode belongs to the process under inspection.
+func parseProcNetListeners(table string, inodes map[string]struct{}, network string, tcp bool) ([]SocketListener, error) {
+	var listeners []SocketListener
+	seen := make(map[string]struct{})
+	lines := strings.Split(table, "\n")
+	for index, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || (index == 0 && strings.HasPrefix(line, "sl")) {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 10 {
+			return nil, fmt.Errorf("套接字表行字段不足")
+		}
+		if _, owned := inodes[fields[9]]; !owned {
+			continue
+		}
+		if tcp && fields[3] != "0A" {
+			continue
+		}
+		if !tcp {
+			if fields[3] == "01" { // TCP_ESTABLISHED-style connected UDP socket, not a listener
+				continue
+			}
+			remoteParts := strings.Split(fields[2], ":")
+			if len(remoteParts) != 2 || strings.Trim(remoteParts[1], "0") != "" {
+				continue
+			}
+		}
+		localParts := strings.Split(fields[1], ":")
+		if len(localParts) != 2 {
+			return nil, fmt.Errorf("无效的本地套接字地址")
+		}
+		address, err := decodeProcAddress(localParts[0])
+		if err != nil {
+			return nil, err
+		}
+		portValue, err := strconv.ParseUint(localParts[1], 16, 16)
+		if err != nil {
+			return nil, fmt.Errorf("无效的本地端口：%w", err)
+		}
+		listener := SocketListener{Network: network, Address: address, Port: int(portValue)}
+		key := fmt.Sprintf("%s|%s|%d", listener.Network, listener.Address, listener.Port)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		listeners = append(listeners, listener)
+	}
+	return listeners, nil
+}
+
+func decodeProcAddress(raw string) (string, error) {
+	bytesValue, err := hex.DecodeString(raw)
+	if err != nil {
+		return "", fmt.Errorf("无效的十六进制地址：%w", err)
+	}
+	switch len(bytesValue) {
+	case 4:
+		for left, right := 0, 3; left < right; left, right = left+1, right-1 {
+			bytesValue[left], bytesValue[right] = bytesValue[right], bytesValue[left]
+		}
+		return net.IP(bytesValue).String(), nil
+	case 16:
+		// /proc/net/tcp6 stores each 32-bit word in host byte order.
+		for offset := 0; offset < 16; offset += 4 {
+			bytesValue[offset], bytesValue[offset+3] = bytesValue[offset+3], bytesValue[offset]
+			bytesValue[offset+1], bytesValue[offset+2] = bytesValue[offset+2], bytesValue[offset+1]
+		}
+		return net.IP(bytesValue).String(), nil
+	default:
+		return "", fmt.Errorf("不支持的套接字地址长度 %d", len(bytesValue))
+	}
 }
 
 func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
