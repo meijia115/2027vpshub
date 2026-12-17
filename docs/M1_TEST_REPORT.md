@@ -15,7 +15,7 @@
 | Python | 3.12.14（仅 CI/开发脚本，不是目标 VPS 运行依赖） |
 | 浏览器实测 | Microsoft Edge 无头模式，1440×1000 视口 |
 
-新仓库本地路径：`C:\Users\ATing\Desktop\1217\2027vpshub`；分支 `main`，远端指向 `https://github.com/meijia115/2027vpshub.git`。未改动旧仓库、旧项目文件或 `vps_hub_v2.md`。
+新仓库本地路径：`C:\Users\ATing\Desktop\1217\2027vpshub`；本地默认分支 `main`，远端指向 `https://github.com/meijia115/2027vpshub.git`。代码已推送到新仓库的 `m1-foundation` 审查分支（不匹配 `push: branches: [main]`，因此不会触发发布）；远端 `main` 尚未推送，GitHub Actions 运行数为 0。未改动旧仓库、旧项目文件或 `vps_hub_v2.md`。
 
 ## 2. 自动化检查结果
 
@@ -130,7 +130,7 @@ HTTPS_LOG: level=INFO msg="VPS Hub listening" addr=127.0.0.1:18444 tls=true
 | --- | --- | --- |
 | 本地前端构建、双架构 Go 构建、go vet/test | **已完成** | 无；竞态测试仅待 Linux CI/有 C 编译器环境执行 |
 | 本地签名验签、校验和、上传回读离线测试 | **已完成** | 无 |
-| 新仓库 GitHub Actions 成功运行 | **未完成：本地代码与流水线就绪，等待用户配置** | 用户配置 Secrets、备份/清理私钥、确认后可推送并运行；当前尚未推送或触发 |
+| 新仓库 GitHub Actions 成功运行 | **未完成：本地代码与流水线就绪，等待用户配置** | 代码已推送到 `m1-foundation` 审查分支供查看；用户配置 Secrets、备份/清理私钥并确认后，将代码推送到 `main` 或手动触发；当前运行数为 0 |
 | GitHub Release 兜底有真实产物 | **未执行** | 同上；工作流推送 `main` 会触发发布，因此不能在用户确认前擅自触发 |
 | Alwaysdata 实际 FTPS 上传、HTTPS 回读 | **未执行，等待用户配置/确认** | 用户提供仓库 Secrets（不发给对话）；确认旧项目写入已停用；真实 FTPS 服务器兼容性待首次运行验证 |
 | 从 Alwaysdata 独立下载并验签/核对哈希 | **未执行** | 依赖上一条；脚本与工作流独立作业已就绪并通过本地回环测试 |
